@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+:root {
+  --font-serif: "Cormorant Garamond", "Bodoni MT", Georgia;
+  --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui;
+  --font-ar-serif: "Amiri", "Traditional Arabic";
+  --font-ar-sans: "IBM Plex Sans Arabic", "Segoe UI", Tahoma;
+  --opal-teal: #0e5b63;
+  --petroleum-blue: #08414a;
+  --petroleum-deep: #052e35;
+  --ivory-marble: #f7f5ef;
+  --stone-white: #e8e4dc;
+  --studio-bg: #f4f1ea;
+  --brushed-gold: #d4af37;
+  --gold-button: #b39252;
+  --gold-button-hover: #9f7e40;
+  --charcoal: #1f1f1f;
+  --muted-charcoal: #5c5a55;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--ivory-marble);
+    color: var(--charcoal);
+  }
+
+  body {
+    background-color: var(--ivory-marble);
+    color: var(--charcoal);
+    font-family: var(--font-sans), var(--font-ar-sans), system-ui, sans-serif;
+    min-block-size: 100dvh;
+  }
+
+  [dir="rtl"] body {
+    font-family: var(--font-ar-sans), var(--font-sans), system-ui, sans-serif;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-serif-luxury {
+    font-family: var(--font-serif), var(--font-ar-serif), Georgia, serif;
+  }
+
+  [dir="rtl"] h1,
+  [dir="rtl"] h2,
+  [dir="rtl"] h3,
+  [dir="rtl"] .font-serif-luxury {
+    font-family: var(--font-ar-serif), var(--font-serif), serif;
+  }
+
+  /* Ensure form inputs don't trigger iOS auto-zoom */
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-size: max(1rem, 1em);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brushed-gold);
+    outline-offset: 2px;
+  }
+}
+
+/* Native <dialog> modal scroll containment & top-layer presentation */
+dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  background-color: var(--ivory-marble);
+  color: var(--charcoal);
+  max-inline-size: min(94dvw, 760px);
+  max-block-size: 90dvh;
+  border-radius: 2px;
+  box-shadow: 0 25px 60px -15px rgba(8, 65, 74, 0.38);
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(5, 46, 53, 0.68);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Non-intrusive validation styling only after user interaction */
+input:user-invalid,
+textarea:user-invalid,
+select:user-invalid {
+  border-color: #b42318;
+  background-color: #fef3f2;
+}
+
+input:user-valid {
+  border-color: var(--opal-teal);
+}
+
+/* Luxury Opal Teal Marble surface */
+.opal-marble-bg {
+  background-color: var(--petroleum-blue);
+  background-image:
+    radial-gradient(ellipse at 18% 35%, rgba(14, 91, 99, 0.72) 0%, transparent 55%),
+    radial-gradient(ellipse at 82% 70%, rgba(212, 175, 55, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 55% 15%, rgba(20, 120, 128, 0.35) 0%, transparent 50%),
+    linear-gradient(135deg, #052e35 0%, #08414a 45%, #0e5b63 75%, #06353d 100%);
+}
+
+/* Subtle ivory marble background */
+.ivory-marble-bg {
+  background-color: var(--ivory-marble);
+  background-image:
+    radial-gradient(ellipse at 15% 20%, rgba(232, 228, 220, 0.7) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 80%, rgba(212, 175, 55, 0.06) 0%, transparent 45%);
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
