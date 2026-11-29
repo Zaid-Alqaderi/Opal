@@ -21,7 +21,6 @@ import { CheckoutModal } from "@/components/checkout/CheckoutModal";
 import { Navbar } from "@/components/layout/Navbar";
 import { useOpal } from "@/context/OpalContext";
 import { OpalLogo } from "@/components/common/OpalLogo";
-import { QuickViewModal } from "./QuickViewModal";
 
 interface StorefrontClientProps {
   initialProducts: Product[];
@@ -37,7 +36,6 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
     toggleWishlist,
     addToCart,
     startGiftForProduct,
-    setQuickViewProduct,
     setCartOpen,
     setGiftIntent,
     setCheckoutOpen,
@@ -53,6 +51,8 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
   const [showWishlistOnly, setShowWishlistOnly] = useState(false);
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterDone, setNewsletterDone] = useState(false);
+  const [newsletterBusy, setNewsletterBusy] = useState(false);
+  const [newsletterError, setNewsletterError] = useState<string | null>(null);
 
   const reloadProducts = useCallback(async () => {
     try {
@@ -362,9 +362,8 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
                     className="group flex flex-col border border-[#E8E4DC] bg-white transition-shadow hover:shadow-lg"
                   >
                     <div className="relative aspect-square overflow-hidden bg-[#F4F1EA]">
-                      <button
-                        type="button"
-                        onClick={() => setQuickViewProduct(product)}
+                      <Link
+                        href={`/products/${product.slug}`}
                         className="block h-full w-full text-start"
                         aria-label={`${t.featuredSection.quickView}: ${product.brand} ${name}`}
                       >
@@ -373,7 +372,7 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
                           alt={`${product.brand} ${name}`}
                           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
-                      </button>
+                      </Link>
 
                       {product.badge && (
                         <span className="pointer-events-none absolute top-2.5 inset-s-2.5 bg-[#08414A] px-2.5 py-1 text-[9px] font-semibold tracking-[0.16em] text-[#F7F5EF] uppercase">
@@ -403,13 +402,12 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
                         <p className="text-[10px] font-semibold tracking-[0.18em] text-[#5C5A55] uppercase">
                           {product.brand}
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => setQuickViewProduct(product)}
-                          className="mt-1 text-start font-serif-luxury text-base sm:text-lg font-medium text-[#1F1F1F] hover:text-[#0E5B63] line-clamp-1"
+                        <Link
+                          href={`/products/${product.slug}`}
+                          className="mt-1 block text-start font-serif-luxury text-base sm:text-lg font-medium text-[#1F1F1F] hover:text-[#0E5B63] line-clamp-1"
                         >
                           {name}
-                        </button>
+                        </Link>
                         <div className="mt-2 flex items-center justify-between gap-2">
                           <span className="text-sm sm:text-base font-bold text-[#1F1F1F]">
                             {formatPrice(product.price)}
@@ -659,6 +657,11 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
                 </button>
               </li>
               <li>
+                <Link href="/orders/track" className="hover:text-[#D4AF37]">
+                  {t.footer.links.track}
+                </Link>
+              </li>
+              <li>
                 <Link href="/admin" className="hover:text-[#D4AF37] font-semibold text-[#D4AF37]">
                   {t.footer.links.admin}
                 </Link>
@@ -678,31 +681,59 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
               <p className="text-[#D4AF37] font-medium">{t.footer.subscribed}</p>
             ) : (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (newsletterEmail.trim()) setNewsletterDone(true);
+                  if (!newsletterEmail.trim() || newsletterBusy) return;
+                  setNewsletterBusy(true);
+                  setNewsletterError(null);
+                  try {
+                    const res = await fetch("/api/newsletter", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        email: newsletterEmail.trim(),
+                        locale,
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                      setNewsletterError(data.error || "Could not subscribe.");
+                    } else {
+                      setNewsletterDone(true);
+                    }
+                  } catch {
+                    setNewsletterError("Network error. Please try again.");
+                  } finally {
+                    setNewsletterBusy(false);
+                  }
                 }}
-                className="flex"
+                className="space-y-2"
               >
-                <label htmlFor="newsletter-email" className="visually-hidden">
-                  {t.footer.emailPlaceholder}
-                </label>
-                <input
-                  id="newsletter-email"
-                  type="email"
-                  required
-                  value={newsletterEmail}
-                  onChange={(e) => setNewsletterEmail(e.target.value)}
-                  placeholder={t.footer.emailPlaceholder}
-                  className="w-full border border-[#D4AF37]/40 bg-[#08414A] px-3 py-2 text-xs text-[#F7F5EF] placeholder:text-[#E8E4DC]/50"
-                />
-                <button
-                  type="submit"
-                  className="bg-[#B39252] px-4 text-[#F7F5EF] hover:bg-[#9F7E40]"
-                  aria-label="Subscribe"
-                >
-                  <DirectionalArrow className="h-4 w-4" />
-                </button>
+                <div className="flex">
+                  <label htmlFor="newsletter-email" className="visually-hidden">
+                    {t.footer.emailPlaceholder}
+                  </label>
+                  <input
+                    id="newsletter-email"
+                    type="email"
+                    required
+                    value={newsletterEmail}
+                    onChange={(e) => setNewsletterEmail(e.target.value)}
+                    placeholder={t.footer.emailPlaceholder}
+                    className="w-full border border-[#D4AF37]/40 bg-[#08414A] px-3 py-2 text-xs text-[#F7F5EF] placeholder:text-[#E8E4DC]/50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={newsletterBusy}
+                    className="bg-[#B39252] px-4 text-[#F7F5EF] hover:bg-[#9F7E40] disabled:opacity-60"
+                    aria-label="Subscribe"
+                  >
+                    <DirectionalArrow className="h-4 w-4" />
+                  </button>
+                </div>
+                {newsletterError && (
+                  <p className="text-[11px] text-[#FDA29B]">{newsletterError}</p>
+                )}
               </form>
             )}
           </div>
@@ -720,7 +751,6 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
       <CartDrawer products={products} />
       <AuthModal />
       <CheckoutModal products={products} onOrderSuccess={reloadProducts} />
-      <QuickViewModal />
     </div>
   );
 }

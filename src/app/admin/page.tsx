@@ -1,27 +1,35 @@
 import React from "react";
-import { getSessionUser } from "@/lib/server/auth";
-import { getDb, toPlain } from "@/lib/server/db";
-import type { Order, OrderItem, Product } from "@/types";
 import { AdminClient } from "@/components/admin/AdminClient";
+import { getSessionUser } from "@/lib/server/auth";
+import {
+  getDb,
+  hydrateOrderItems,
+  hydrateProducts,
+  toPlain,
+} from "@/lib/server/db";
+import type { Order, Product } from "@/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
   const user = await getSessionUser();
-  const db = getDb();
+  const db = await getDb();
 
-  const products = toPlain<Product[]>(
-    db.prepare("SELECT * FROM products ORDER BY featured DESC, id ASC").all()
+  const rows = await db.query(
+    "SELECT * FROM products ORDER BY featured DESC, id ASC"
   );
+  const products = toPlain<Product[]>(hydrateProducts(rows));
 
   let orders: Order[] = [];
   if (user?.role === "admin") {
     const rawOrders = toPlain<Order[]>(
-      db.prepare("SELECT * FROM orders ORDER BY id DESC").all()
+      await db.query("SELECT * FROM orders ORDER BY id DESC")
     );
     for (const o of rawOrders) {
-      o.items = toPlain<OrderItem[]>(
-        db.prepare("SELECT * FROM order_items WHERE order_id = ?").all(o.id)
+      o.items = toPlain(
+        hydrateOrderItems(
+          await db.query("SELECT * FROM order_items WHERE order_id = $1", [o.id])
+        )
       );
     }
     orders = rawOrders;

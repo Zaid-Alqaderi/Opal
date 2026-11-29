@@ -74,21 +74,18 @@ export async function getSessionUser(): Promise<PublicUser | null> {
   const payload = verifyToken(token);
   if (!payload) return null;
 
-  const db = getDb();
-  const row = db
-    .prepare(
-      "SELECT id, name, email, role, loyalty_points, created_at FROM users WHERE id = ?"
-    )
-    .get(payload.uid) as
-    | {
-        id: number;
-        name: string;
-        email: string;
-        role: "customer" | "admin";
-        loyalty_points: number;
-        created_at: string;
-      }
-    | undefined;
+  const db = await getDb();
+  const row = await db.queryOne<{
+    id: number;
+    name: string;
+    email: string;
+    role: "customer" | "admin";
+    loyalty_points: number;
+    created_at: string;
+  }>(
+    "SELECT id, name, email, role, loyalty_points, created_at FROM users WHERE id = $1",
+    [payload.uid]
+  );
 
   if (!row) return null;
 

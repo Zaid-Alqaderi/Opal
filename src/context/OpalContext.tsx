@@ -29,7 +29,11 @@ interface OpalContextValue {
   refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
   cart: CartItem[];
-  addToCart: (product: Product, qty?: number) => void;
+  addToCart: (
+    product: Product,
+    qty?: number,
+    selectedOptions?: Record<string, string>
+  ) => void;
   updateCartQty: (productId: number, qty: number) => void;
   removeFromCart: (productId: number) => void;
   clearCart: () => void;
@@ -149,18 +153,40 @@ export function OpalProvider({ children }: { children: React.ReactNode }) {
   }, [locale, showToast]);
 
   const addToCart = useCallback(
-    (product: Product, qty = 1) => {
+    (
+      product: Product,
+      qty = 1,
+      selectedOptions?: Record<string, string>
+    ) => {
       if (product.stock <= 0) return;
+      const optionsKey = selectedOptions
+        ? JSON.stringify(Object.entries(selectedOptions).sort())
+        : "";
       setCart((prev) => {
-        const existing = prev.find((item) => item.productId === product.id);
+        const existing = prev.find((item) => {
+          const itemKey = item.selectedOptions
+            ? JSON.stringify(Object.entries(item.selectedOptions).sort())
+            : "";
+          return item.productId === product.id && itemKey === optionsKey;
+        });
         if (existing) {
           const nextQty = Math.min(product.stock, existing.quantity + qty);
           return prev.map((item) =>
-            item.productId === product.id ? { ...item, quantity: nextQty } : item
+            item === existing ? { ...item, quantity: nextQty } : item
           );
         }
-        return [...prev, { productId: product.id, quantity: Math.min(product.stock, qty) }];
+        return [
+          ...prev,
+          {
+            productId: product.id,
+            quantity: Math.min(product.stock, qty),
+            ...(selectedOptions && Object.keys(selectedOptions).length > 0
+              ? { selectedOptions }
+              : {}),
+          },
+        ];
       });
+      setCartOpen(true);
       const label = locale === "ar" ? product.name_ar : product.name_en;
       showToast(
         locale === "ar"
@@ -214,12 +240,24 @@ export function OpalProvider({ children }: { children: React.ReactNode }) {
 
   const startGiftForProduct = useCallback(
     (product: Product) => {
-      addToCart(product, 1);
+      if (product.stock <= 0) return;
+      setCart((prev) => {
+        const existing = prev.find((item) => item.productId === product.id);
+        if (existing) {
+          return prev.map((item) =>
+            item.productId === product.id
+              ? { ...item, quantity: Math.min(product.stock, item.quantity + 1) }
+              : item
+          );
+        }
+        return [...prev, { productId: product.id, quantity: 1 }];
+      });
       setGiftIntent(true);
       setQuickViewProduct(null);
+      setCartOpen(false);
       setCheckoutOpen(true);
     },
-    [addToCart]
+    []
   );
 
   const value = useMemo<OpalContextValue>(

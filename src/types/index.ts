@@ -4,9 +4,55 @@ export type Category = "watches" | "perfumes" | "wallets" | "gifts";
 
 export type ProductBadge = "BESTSELLER" | "NEW" | "LIMITED" | "GIFT READY" | null;
 
+export interface ProductDetails {
+  gender?: "Men" | "Women" | "Unisex";
+  origin?: string;
+  warranty?: string;
+  // Perfumes
+  fragranceType?: string;
+  volume?: string;
+  longevity?: string;
+  topNotes?: string[];
+  heartNotes?: string[];
+  baseNotes?: string[];
+  // Watches
+  movement?: string;
+  caseMaterial?: string;
+  dialColor?: string;
+  caseSize?: string;
+  waterResistance?: string;
+  strapType?: string;
+  // Wallets
+  material?: string;
+  color?: string;
+  capacity?: string;
+  // Gifts
+  presentation?: string;
+  includes?: string;
+  giftRibbon?: string;
+  // Additional structured highlights
+  highlights?: string[];
+}
+
+export interface ProductVariationOption {
+  label: string;
+  label_ar?: string;
+  value: string;
+  price_delta?: number;
+  stock?: number;
+}
+
+export interface ProductVariationGroup {
+  id: string;
+  name: string;
+  name_ar?: string;
+  options: ProductVariationOption[];
+}
+
 export interface Product {
   id: number;
   slug: string;
+  sku: string | null;
   brand: string;
   name_en: string;
   name_ar: string;
@@ -16,6 +62,9 @@ export interface Product {
   price: number;
   stock: number;
   image_url: string;
+  gallery_images: string[];
+  details: ProductDetails;
+  variations: ProductVariationGroup[];
   badge: ProductBadge;
   featured: number;
   created_at: string;
@@ -44,6 +93,27 @@ export interface LoyaltyTransaction {
 
 export type PaymentMethod = "visa" | "cod";
 
+export type PaymentProvider = "paytabs" | "sandbox" | "cod";
+
+export type PaymentStatus =
+  | "awaiting_payment"
+  | "paid"
+  | "failed"
+  | "cancelled"
+  | "cod_pending"
+  | "refunded";
+
+export interface PaymentEvent {
+  id: number;
+  order_id: number;
+  provider: string;
+  event_type: string;
+  reference: string | null;
+  status: string;
+  payload_json: string;
+  created_at: string;
+}
+
 export type OrderStatus =
   | "pending"
   | "confirmed"
@@ -61,6 +131,15 @@ export interface OrderItem {
   image_url: string;
   unit_price: number;
   quantity: number;
+  selected_options?: Record<string, string>;
+}
+
+export interface NewsletterSubscriber {
+  id: number;
+  email: string;
+  locale: Locale;
+  user_id: number | null;
+  created_at: string;
 }
 
 export interface Order {
@@ -83,6 +162,10 @@ export interface Order {
   gift_message: string | null;
   gift_wrap: number;
   payment_method: PaymentMethod;
+  payment_provider: PaymentProvider;
+  payment_status: PaymentStatus;
+  payment_reference: string | null;
+  paid_at: string | null;
   card_last4: string | null;
   subtotal: number;
   discount_amount: number;
@@ -99,4 +182,5 @@ export interface Order {
 export interface CartItem {
   productId: number;
   quantity: number;
+  selectedOptions?: Record<string, string>;
 }

@@ -5,14 +5,12 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
-  Award,
-  DollarSign,
-  Edit3,
-  Gift,
+  BarChart3,
   Globe,
   LogOut,
   Package,
   Plus,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   Trash2,
@@ -20,9 +18,20 @@ import {
   X,
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils/format";
-import type { Category, Order, OrderStatus, Product, ProductBadge } from "@/types";
-import { useOpal } from "@/context/OpalContext";
 import { OpalLogo } from "@/components/common/OpalLogo";
+import { useOpal } from "@/context/OpalContext";
+import type {
+  Category,
+  Order,
+  OrderStatus,
+  Product,
+  ProductBadge,
+  ProductDetails,
+} from "@/types";
+import { AdminAnalytics } from "./AdminAnalytics";
+import { AdminInventoryView } from "./AdminInventoryView";
+import { AdminOrdersView } from "./AdminOrdersView";
+import { ProductDetailsFields } from "./ProductDetailsFields";
 
 interface AdminClientProps {
   initialProducts: Product[];
@@ -42,6 +51,7 @@ const PRESET_IMAGES = [
 
 const EMPTY_FORM = {
   brand: "",
+  sku: "",
   name_en: "",
   name_ar: "",
   description_en: "",
@@ -51,6 +61,8 @@ const EMPTY_FORM = {
   stock: "10",
   badge: "" as string,
   image_url: "/images/watch-datejust.jpg",
+  gallery_images: ["/images/watch-datejust.jpg"] as string[],
+  details: {} as ProductDetails,
   featured: true,
 };
 
@@ -63,8 +75,10 @@ export function AdminClient({
 
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [orders, setOrders] = useState<Order[]>(initialOrders);
-  const [activeTab, setActiveTab] = useState<"inventory" | "orders">("inventory");
-  const [search, setSearch] = useState("");
+  const [activeTab, setActiveTab] = useState<
+    "overview" | "inventory" | "orders"
+  >("overview");
+  const [syncing, setSyncing] = useState(false);
 
   // Admin Login Form (when not signed in as admin)
   const [loginEmail, setLoginEmail] = useState("admin@opal.luxury");
@@ -76,22 +90,33 @@ export function AdminClient({
   const productDialogRef = useRef<HTMLDialogElement>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [galleryUrlInput, setGalleryUrlInput] = useState("");
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const loadAdminData = useCallback(async () => {
-    const [pRes, oRes] = await Promise.all([
-      fetch("/api/products", { cache: "no-store" }),
-      fetch("/api/orders", { cache: "no-store" }),
-    ]);
-    if (pRes.ok) {
-      const pData = await pRes.json();
-      setProducts(pData.products ?? []);
-    }
-    if (oRes.ok) {
-      const oData = await oRes.json();
-      setOrders(oData.orders ?? []);
+  // Modern Delete Confirmation Dialog
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadAdminData = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setSyncing(true);
+    try {
+      const [pRes, oRes] = await Promise.all([
+        fetch("/api/products", { cache: "no-store" }),
+        fetch("/api/orders", { cache: "no-store" }),
+      ]);
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        setProducts(pData.products ?? []);
+      }
+      if (oRes.ok) {
+        const oData = await oRes.json();
+        setOrders(oData.orders ?? []);
+      }
+    } finally {
+      if (showSpinner) setSyncing(false);
     }
   }, []);
 
@@ -130,14 +155,19 @@ export function AdminClient({
   const openCreateModal = () => {
     setEditingProduct(null);
     setForm(EMPTY_FORM);
+    setGalleryUrlInput("");
     setFormError(null);
     productDialogRef.current?.showModal();
   };
 
   const openEditModal = (p: Product) => {
     setEditingProduct(p);
+    const gallery = Array.from(
+      new Set([p.image_url, ...(p.gallery_images || [])].filter(Boolean))
+    );
     setForm({
       brand: p.brand,
+      sku: p.sku || "",
       name_en: p.name_en,
       name_ar: p.name_ar,
       description_en: p.description_en,
@@ -147,13 +177,19 @@ export function AdminClient({
       stock: String(p.stock),
       badge: p.badge || "",
       image_url: p.image_url,
+      gallery_images: gallery,
+      details: p.details || {},
       featured: p.featured === 1,
     });
+    setGalleryUrlInput("");
     setFormError(null);
     productDialogRef.current?.showModal();
   };
 
-  const handleFileUpload = async (file: File | undefined) => {
+  const handleFileUpload = async (
+    file: File | undefined,
+    mode: "primary" | "gallery" = "primary"
+  ) => {
     if (!file) return;
     setUploading(true);
     setFormError(null);
@@ -168,7 +204,19 @@ export function AdminClient({
       if (!res.ok) {
         setFormError(data.error || "Upload failed.");
       } else {
-        setForm((prev) => ({ ...prev, image_url: data.url }));
+        setForm((prev) => {
+          const nextGallery = Array.from(
+            new Set([...prev.gallery_images, data.url])
+          );
+          return {
+            ...prev,
+            image_url: mode === "primary" ? data.url : prev.image_url,
+            gallery_images:
+              mode === "primary"
+                ? Array.from(new Set([data.url, ...prev.gallery_images]))
+                : nextGallery,
+          };
+        });
         showToast(locale === "ar" ? "تم رفع الصورة بنجاح" : "Image uploaded!");
       }
     } catch {
@@ -185,6 +233,7 @@ export function AdminClient({
 
     const payload = {
       brand: form.brand,
+      sku: form.sku,
       name_en: form.name_en,
       name_ar: form.name_ar || form.name_en,
       description_en: form.description_en,
@@ -194,6 +243,10 @@ export function AdminClient({
       stock: Number.parseInt(form.stock, 10),
       badge: (form.badge || null) as ProductBadge,
       image_url: form.image_url,
+      gallery_images: Array.from(
+        new Set([form.image_url, ...form.gallery_images].filter(Boolean))
+      ),
+      details: form.details,
       featured: form.featured,
     };
 
@@ -233,7 +286,7 @@ export function AdminClient({
   const handleQuickPatch = async (
     product: Product,
     patch: Partial<{ price: number; stock: number }>
-  ) => {
+  ): Promise<boolean> => {
     const res = await fetch(`/api/products/${product.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -245,17 +298,35 @@ export function AdminClient({
         prev.map((p) => (p.id === product.id ? data.product : p))
       );
       showToast(locale === "ar" ? "تم الحفظ" : "Saved");
+      return true;
     }
+    return false;
   };
 
-  const handleDeleteProduct = async (product: Product) => {
-    if (!window.confirm(t.admin.confirmDelete)) return;
-    const res = await fetch(`/api/products/${product.id}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      setProducts((prev) => prev.filter((p) => p.id !== product.id));
-      showToast(locale === "ar" ? "تم حذف المنتج" : "Product deleted");
+  const openDeleteModal = (product: Product) => {
+    setDeleteTarget(product);
+    deleteDialogRef.current?.showModal();
+  };
+
+  const closeDeleteModal = () => {
+    deleteDialogRef.current?.close();
+    setDeleteTarget(null);
+  };
+
+  const confirmDeleteProduct = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/products/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setProducts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+        closeDeleteModal();
+        showToast(locale === "ar" ? "تم حذف المنتج" : "Product deleted");
+      }
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -273,29 +344,11 @@ export function AdminClient({
     }
   };
 
-  const totalRevenue = orders
-    .filter((o) => o.status !== "cancelled")
-    .reduce((sum, o) => sum + o.total, 0);
-  const lowStockCount = products.filter((p) => p.stock <= 5).length;
-  const giftOrdersCount = orders.filter((o) => o.is_gift === 1).length;
-  const pointsIssued = orders.reduce((sum, o) => sum + o.points_earned, 0);
-
-  const visibleProducts = products.filter((p) => {
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase();
-    return (
-      p.brand.toLowerCase().includes(q) ||
-      p.name_en.toLowerCase().includes(q) ||
-      p.name_ar.toLowerCase().includes(q) ||
-      p.category.toLowerCase().includes(q)
-    );
-  });
-
   if (!user || user.role !== "admin") {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center ivory-marble-bg px-4 py-12">
-        <div className="w-full max-w-md border border-[#D4AF37]/40 bg-white shadow-xl">
-          <div className="opal-marble-bg px-6 py-6 text-center text-[#F7F5EF]">
+        <div className="w-full max-w-md rounded-xl border border-[#D4AF37]/40 bg-white overflow-hidden shadow-xl">
+          <div className="opal-marble-bg px-6 py-7 text-center text-[#F7F5EF]">
             <OpalLogo variant="light" showCrest />
             <h1 className="mt-4 font-serif-luxury text-xl font-semibold tracking-[0.16em] uppercase">
               {t.admin.accessDenied}
@@ -314,7 +367,7 @@ export function AdminClient({
                 required
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                className="w-full rounded-sm border border-[#D4AF37]/50 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-[#D4AF37]/50 px-3 py-2.5 text-sm"
               />
             </div>
 
@@ -328,12 +381,12 @@ export function AdminClient({
                 required
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
-                className="w-full rounded-sm border border-[#D4AF37]/50 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-[#D4AF37]/50 px-3 py-2.5 text-sm"
               />
             </div>
 
             {loginError && (
-              <p role="alert" className="rounded-sm bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
+              <p role="alert" className="rounded-lg bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
                 {loginError}
               </p>
             )}
@@ -341,7 +394,7 @@ export function AdminClient({
             <button
               type="submit"
               disabled={loginBusy}
-              className="w-full bg-[#08414A] py-3 text-xs font-semibold tracking-[0.18em] text-[#F7F5EF] uppercase hover:bg-[#0E5B63]"
+              className="w-full rounded-lg bg-[#08414A] py-3 text-xs font-semibold tracking-[0.18em] text-[#F7F5EF] uppercase hover:bg-[#0E5B63]"
             >
               {loginBusy ? "..." : t.auth.signInBtn}
             </button>
@@ -370,411 +423,185 @@ export function AdminClient({
   }
 
   return (
-    <div className="min-h-dvh ivory-marble-bg flex flex-col">
-      {/* Admin Top Header */}
-      <header className="bg-[#08414A] text-[#F7F5EF] border-b border-[#D4AF37]/40">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+    <div className="min-h-dvh bg-[#F5F3EE] flex flex-col">
+      {/* Modern Sticky Admin Workspace Bar */}
+      <header className="sticky top-0 z-30 border-b border-[#D4AF37]/30 bg-[#052E35]/95 backdrop-blur-md text-[#F7F5EF]">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-4">
-            <OpalLogo variant="light" compact />
+            <Link href="/" aria-label="Opal Storefront">
+              <OpalLogo variant="light" compact />
+            </Link>
             <div className="border-s border-[#D4AF37]/30 ps-4">
-              <h1 className="font-serif-luxury text-lg sm:text-xl font-semibold tracking-[0.14em] uppercase flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-[#D4AF37]" />
+              <h1 className="font-serif-luxury text-base sm:text-lg font-semibold tracking-[0.14em] uppercase flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[#D4AF37]" />
                 {t.admin.title}
               </h1>
-              <p className="text-xs text-[#E8E4DC]/80">{t.admin.subtitle}</p>
+              <p className="hidden sm:block text-[11px] text-[#E8E4DC]/75">
+                {t.admin.subtitle}
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#B39252] px-3.5 py-2 font-semibold text-[#F7F5EF] hover:bg-[#9F7E40] transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t.admin.addProduct}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => loadAdminData(true)}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-3 py-2 hover:bg-white/10 transition-colors"
+              aria-label="Refresh admin data"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-[#D4AF37] ${syncing ? "animate-spin" : ""}`}
+              />
+              <span className="hidden md:inline">
+                {locale === "ar" ? "تحديث" : "Sync"}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={toggleLocale}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-[#D4AF37]/40 px-3 py-1.5 hover:bg-[#0E5B63]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-3 py-2 hover:bg-white/10 transition-colors"
             >
               <Globe className="h-3.5 w-3.5 text-[#D4AF37]" />
               {locale === "en" ? "عربي" : "EN"}
             </button>
+
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-sm border border-[#F7F5EF]/30 px-3 py-1.5 hover:bg-white/10"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-3 py-2 hover:bg-white/10 transition-colors"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              {t.admin.backToStore}
+              <span className="hidden sm:inline">{t.admin.backToStore}</span>
             </Link>
+
             <button
               type="button"
               onClick={logout}
-              className="inline-flex items-center gap-1.5 rounded-sm bg-[#B39252] px-3 py-1.5 font-semibold text-[#F7F5EF] hover:bg-[#9F7E40]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/40 bg-white/5 px-3 py-2 font-semibold text-[#F7F5EF] hover:bg-white/15 transition-colors"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              {t.auth.signOut}
+              <LogOut className="h-3.5 w-3.5 text-[#D4AF37]" />
+              <span className="hidden sm:inline">{t.auth.signOut}</span>
             </button>
+          </div>
+        </div>
+
+        {/* Modern Segmented Navigation Bar */}
+        <div className="border-t border-white/10 bg-[#08414A]/80">
+          <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-2 sm:px-6 overflow-x-auto">
+            <div role="tablist" aria-label="Admin workspace sections" className="flex items-center gap-2">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "overview"}
+                onClick={() => setActiveTab("overview")}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold tracking-wider uppercase transition-colors ${
+                  activeTab === "overview"
+                    ? "bg-[#F7F5EF] text-[#08414A] shadow-xs"
+                    : "text-[#E8E4DC] hover:bg-white/10"
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>{t.admin.tabs.overview}</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "inventory"}
+                onClick={() => setActiveTab("inventory")}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold tracking-wider uppercase transition-colors ${
+                  activeTab === "inventory"
+                    ? "bg-[#F7F5EF] text-[#08414A] shadow-xs"
+                    : "text-[#E8E4DC] hover:bg-white/10"
+                }`}
+              >
+                <Package className="h-3.5 w-3.5" />
+                <span>{t.admin.tabs.inventory}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] ${
+                    activeTab === "inventory"
+                      ? "bg-[#08414A] text-[#D4AF37]"
+                      : "bg-white/15 text-[#F7F5EF]"
+                  }`}
+                >
+                  {products.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "orders"}
+                onClick={() => setActiveTab("orders")}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold tracking-wider uppercase transition-colors ${
+                  activeTab === "orders"
+                    ? "bg-[#F7F5EF] text-[#08414A] shadow-xs"
+                    : "text-[#E8E4DC] hover:bg-white/10"
+                }`}
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                <span>{t.admin.tabs.orders}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] ${
+                    activeTab === "orders"
+                      ? "bg-[#08414A] text-[#D4AF37]"
+                      : "bg-white/15 text-[#F7F5EF]"
+                  }`}
+                >
+                  {orders.length}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 space-y-8">
-        {/* KPI Cards */}
-        <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-          {[
-            {
-              label: t.admin.kpis.revenue,
-              value: formatPrice(totalRevenue),
-              icon: DollarSign,
-            },
-            {
-              label: t.admin.kpis.orders,
-              value: String(orders.length),
-              icon: ShoppingBag,
-            },
-            {
-              label: t.admin.kpis.products,
-              value: String(products.length),
-              icon: Package,
-            },
-            {
-              label: t.admin.kpis.lowStock,
-              value: String(lowStockCount),
-              icon: AlertTriangle,
-            },
-            {
-              label: t.admin.kpis.gifts,
-              value: String(giftOrdersCount),
-              icon: Gift,
-            },
-            {
-              label: t.admin.kpis.points,
-              value: pointsIssued.toLocaleString(),
-              icon: Award,
-            },
-          ].map((kpi) => (
-            <div
-              key={kpi.label}
-              className="border border-[#E8E4DC] bg-white p-4 shadow-xs"
-            >
-              <div className="flex items-center justify-between text-[#5C5A55]">
-                <span className="text-[11px] font-semibold tracking-wider uppercase">
-                  {kpi.label}
-                </span>
-                <kpi.icon className="h-4 w-4 text-[#B39252]" />
-              </div>
-              <p className="mt-2 font-serif-luxury text-2xl font-bold text-[#08414A]">
-                {kpi.value}
-              </p>
-            </div>
-          ))}
-        </section>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 sm:px-6">
+        {activeTab === "overview" && (
+          <AdminAnalytics
+            products={products}
+            orders={orders}
+            locale={locale}
+            onQuickRestock={(p, nextStock) =>
+              handleQuickPatch(p, { stock: nextStock })
+            }
+            onEditProduct={openEditModal}
+            onOrderStatus={handleOrderStatus}
+            onGoToOrders={() => setActiveTab("orders")}
+            onGoToInventory={() => setActiveTab("inventory")}
+          />
+        )}
 
-        {/* Tab Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D4AF37]/30 pb-3">
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab("inventory")}
-              className={`pb-2 text-xs font-semibold tracking-[0.16em] uppercase border-b-2 transition-colors ${
-                activeTab === "inventory"
-                  ? "border-[#B39252] text-[#08414A]"
-                  : "border-transparent text-[#5C5A55]"
-              }`}
-            >
-              {t.admin.tabs.inventory} ({products.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("orders")}
-              className={`pb-2 text-xs font-semibold tracking-[0.16em] uppercase border-b-2 transition-colors ${
-                activeTab === "orders"
-                  ? "border-[#B39252] text-[#08414A]"
-                  : "border-transparent text-[#5C5A55]"
-              }`}
-            >
-              {t.admin.tabs.orders} ({orders.length})
-            </button>
-          </div>
+        {activeTab === "inventory" && (
+          <AdminInventoryView
+            products={products}
+            locale={locale}
+            searchPlaceholder={t.header.searchPlaceholder}
+            addProductLabel={t.admin.addProduct}
+            deleteProductLabel={t.admin.deleteProduct}
+            onCreateProduct={openCreateModal}
+            onEditProduct={openEditModal}
+            onDeleteProduct={openDeleteModal}
+            onQuickPatch={handleQuickPatch}
+          />
+        )}
 
-          {activeTab === "inventory" && (
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t.header.searchPlaceholder}
-                className="rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2 text-xs"
-              />
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="inline-flex items-center gap-2 bg-[#B39252] px-5 py-2.5 text-xs font-semibold tracking-[0.16em] text-[#F7F5EF] uppercase hover:bg-[#9F7E40]"
-              >
-                <Plus className="h-4 w-4" />
-                {t.admin.addProduct}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Inventory Table */}
-        {activeTab === "inventory" ? (
-          <div className="overflow-x-auto border border-[#E8E4DC] bg-white shadow-xs">
-            <table className="w-full text-start text-xs">
-              <thead className="border-b border-[#E8E4DC] bg-[#F7F5EF] text-[11px] font-semibold tracking-wider text-[#5C5A55] uppercase">
-                <tr>
-                  <th className="p-4 text-start">Piece</th>
-                  <th className="p-4 text-start">{t.admin.fields.category}</th>
-                  <th className="p-4 text-start">{t.admin.fields.price}</th>
-                  <th className="p-4 text-start">{t.admin.fields.stock}</th>
-                  <th className="p-4 text-start">{t.admin.fields.badge}</th>
-                  <th className="p-4 text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E8E4DC]">
-                {visibleProducts.map((p) => (
-                  <tr key={p.id} className="hover:bg-[#F7F5EF]/60">
-                    <td className="p-4">
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={p.image_url}
-                          alt={p.name_en}
-                          className="h-14 w-14 rounded-sm border border-[#E8E4DC] bg-[#F4F1EA] object-cover shrink-0"
-                        />
-                        <div>
-                          <p className="text-[10px] font-semibold tracking-widest text-[#B39252] uppercase">
-                            {p.brand}
-                          </p>
-                          <p className="font-serif-luxury text-sm font-semibold text-[#1F1F1F]">
-                            {locale === "ar" ? p.name_ar : p.name_en}
-                          </p>
-                          <p className="text-[11px] text-[#5C5A55]">
-                            {locale === "ar" ? p.name_en : p.name_ar}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-4 uppercase font-medium text-[#5C5A55]">
-                      {p.category}
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[#5C5A55]">$</span>
-                        <input
-                          type="number"
-                          min={0}
-                          step="1"
-                          defaultValue={p.price}
-                          aria-label={`Price for ${p.name_en}`}
-                          onBlur={(e) => {
-                            const nextPrice = Number(e.target.value);
-                            if (Number.isFinite(nextPrice) && nextPrice !== p.price) {
-                              handleQuickPatch(p, { price: nextPrice });
-                            }
-                          }}
-                          className="w-24 rounded-sm border border-[#E8E4DC] bg-white px-2 py-1 font-semibold"
-                        />
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleQuickPatch(p, { stock: Math.max(0, p.stock - 1) })
-                          }
-                          className="h-7 w-7 rounded-sm border border-[#E8E4DC] hover:bg-[#E8E4DC]"
-                          aria-label="Decrease stock"
-                        >
-                          -
-                        </button>
-                        <input
-                          type="number"
-                          min={0}
-                          step="1"
-                          value={p.stock}
-                          aria-label={`Stock for ${p.name_en}`}
-                          onChange={(e) => {
-                            const val = Number.parseInt(e.target.value || "0", 10);
-                            if (Number.isInteger(val) && val >= 0) {
-                              handleQuickPatch(p, { stock: val });
-                            }
-                          }}
-                          className={`w-16 rounded-sm border px-2 py-1 text-center font-semibold ${
-                            p.stock <= 5
-                              ? "border-[#B39252] bg-[#FEF3F2] text-[#B42318]"
-                              : "border-[#E8E4DC] bg-white"
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleQuickPatch(p, { stock: p.stock + 1 })}
-                          className="h-7 w-7 rounded-sm border border-[#E8E4DC] hover:bg-[#E8E4DC]"
-                          aria-label="Increase stock"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      {p.badge ? (
-                        <span className="bg-[#08414A] px-2 py-0.5 text-[10px] font-semibold text-[#F7F5EF] uppercase">
-                          {p.badge}
-                        </span>
-                      ) : (
-                        <span className="text-[#5C5A55]">—</span>
-                      )}
-                    </td>
-                    <td className="p-4 text-end">
-                      <div className="inline-flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(p)}
-                          className="inline-flex items-center gap-1 rounded-sm border border-[#08414A]/30 px-2.5 py-1.5 font-medium text-[#08414A] hover:bg-[#08414A] hover:text-[#F7F5EF]"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProduct(p)}
-                          className="inline-flex items-center gap-1 rounded-sm border border-[#B42318]/30 px-2.5 py-1.5 font-medium text-[#B42318] hover:bg-[#B42318] hover:text-white"
-                          aria-label={`${t.admin.deleteProduct} ${p.name_en}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          /* Orders Tab */
-          <div className="space-y-4">
-            {orders.length === 0 ? (
-              <div className="border border-[#E8E4DC] bg-white p-10 text-center text-sm text-[#5C5A55]">
-                No orders placed yet.
-              </div>
-            ) : (
-              orders.map((order) => (
-                <div
-                  key={order.id}
-                  className="border border-[#E8E4DC] bg-white p-5 space-y-4 shadow-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8E4DC] pb-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-sm text-[#08414A]">
-                          {order.order_number}
-                        </span>
-                        <span className="rounded-full bg-[#E8E4DC] px-2.5 py-0.5 text-[10px] font-semibold uppercase">
-                          {order.is_guest ? "Guest" : "Member"}
-                        </span>
-                        {order.is_gift === 1 && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#0E5B63] px-2.5 py-0.5 text-[10px] font-semibold text-[#D4AF37]">
-                            <Gift className="h-3 w-3" />
-                            Gift Delivery (COD Locked)
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-xs text-[#5C5A55]">
-                        Buyer: <strong>{order.customer_name}</strong> ({order.customer_email} •{" "}
-                        {order.customer_phone})
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <span className="text-base font-bold text-[#1F1F1F]">
-                        {formatPrice(order.total)}
-                      </span>
-                      <select
-                        value={order.status}
-                        aria-label={`Status for ${order.order_number}`}
-                        onChange={(e) =>
-                          handleOrderStatus(order.id, e.target.value as OrderStatus)
-                        }
-                        className="rounded-sm border border-[#D4AF37]/50 bg-[#F7F5EF] px-3 py-1.5 text-xs font-semibold uppercase"
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="confirmed">Confirmed</option>
-                        <option value="shipped">Shipped</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                    <div className="space-y-1">
-                      <p className="font-semibold uppercase tracking-wider text-[#08414A]">
-                        Payment & Loyalty
-                      </p>
-                      <p className="text-[#5C5A55]">
-                        Method:{" "}
-                        <strong>
-                          {order.payment_method === "visa"
-                            ? `Visa •••• ${order.card_last4 || "4242"}`
-                            : "Cash on Delivery"}
-                        </strong>
-                      </p>
-                      <p className="text-[#5C5A55]">
-                        Points Redeemed: {order.points_redeemed} (-
-                        {formatPrice(order.discount_amount)}) • Points Earned: +
-                        {order.points_earned}
-                      </p>
-                    </div>
-
-                    {order.is_gift === 1 ? (
-                      <div className="rounded-sm border border-[#0E5B63]/25 bg-[#0E5B63]/5 p-3 space-y-1">
-                        <p className="font-semibold text-[#08414A] flex items-center gap-1.5">
-                          <Gift className="h-3.5 w-3.5 text-[#B39252]" />
-                          Deliver Gift To: {order.recipient_name}
-                        </p>
-                        <p className="text-[#5C5A55]">
-                          {order.recipient_phone} • {order.recipient_address},{" "}
-                          {order.recipient_city}, {order.recipient_country}
-                        </p>
-                        {order.gift_message && (
-                          <p className="italic text-[#08414A]">
-                            &ldquo;{order.gift_message}&rdquo;
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <p className="font-semibold uppercase tracking-wider text-[#08414A]">
-                          Shipping Address
-                        </p>
-                        <p className="text-[#5C5A55]">
-                          {order.shipping_address}, {order.shipping_city},{" "}
-                          {order.shipping_country}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {order.items && order.items.length > 0 && (
-                    <div className="flex flex-wrap gap-3 pt-1">
-                      {order.items.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-2 rounded-sm border border-[#E8E4DC] bg-[#F7F5EF] px-3 py-1.5 text-xs"
-                        >
-                          <img
-                            src={item.image_url}
-                            alt={item.product_name_en}
-                            className="h-8 w-8 rounded-sm object-cover"
-                          />
-                          <span>
-                            <strong>{item.brand}</strong> {item.product_name_en} ×{" "}
-                            {item.quantity}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
+        {activeTab === "orders" && (
+          <AdminOrdersView
+            orders={orders}
+            locale={locale}
+            onOrderStatus={handleOrderStatus}
+          />
         )}
       </main>
 
@@ -919,6 +746,20 @@ export function AdminClient({
               </select>
             </div>
 
+            <div>
+              <label htmlFor="p-sku" className="block font-semibold uppercase mb-1">
+                {t.admin.fields.sku}
+              </label>
+              <input
+                id="p-sku"
+                type="text"
+                value={form.sku}
+                onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                placeholder="OPL-WATCH-001"
+                className="w-full rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+
             <div className="flex items-end pb-2">
               <label className="flex items-center gap-2 font-semibold uppercase">
                 <input
@@ -931,6 +772,14 @@ export function AdminClient({
               </label>
             </div>
           </div>
+
+          {/* Structured Product Details (Dropdowns & Multi-Select Chips) */}
+          <ProductDetailsFields
+            category={form.category}
+            details={form.details}
+            locale={locale}
+            onChange={(nextDetails) => setForm({ ...form, details: nextDetails })}
+          />
 
           <div>
             <label htmlFor="p-desc-en" className="block font-semibold uppercase mb-1">
@@ -960,22 +809,35 @@ export function AdminClient({
             />
           </div>
 
-          {/* Image Upload + URL + Preset Gallery */}
-          <div className="rounded-sm border border-[#E8E4DC] bg-white p-4 space-y-3">
+          {/* Primary Image + Multi-Image Gallery Manager */}
+          <div className="rounded-sm border border-[#E8E4DC] bg-white p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label htmlFor="p-img" className="font-semibold uppercase">
                 {t.admin.fields.imageUrl} *
               </label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm bg-[#08414A] px-3 py-1.5 font-semibold text-[#F7F5EF] hover:bg-[#0E5B63]">
-                <Upload className="h-3.5 w-3.5 text-[#D4AF37]" />
-                <span>{uploading ? "..." : t.admin.uploadImage}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/avif"
-                  className="visually-hidden"
-                  onChange={(e) => handleFileUpload(e.target.files?.[0])}
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm bg-[#08414A] px-3 py-1.5 font-semibold text-[#F7F5EF] hover:bg-[#0E5B63]">
+                  <Upload className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  <span>{uploading ? "..." : t.admin.uploadImage}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    className="visually-hidden"
+                    onChange={(e) => handleFileUpload(e.target.files?.[0], "primary")}
+                  />
+                </label>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-[#08414A] px-3 py-1.5 font-semibold text-[#08414A] hover:bg-[#08414A] hover:text-[#F7F5EF]">
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{uploading ? "..." : t.admin.fields.addGalleryImage}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/avif"
+                    className="visually-hidden"
+                    onChange={(e) => handleFileUpload(e.target.files?.[0], "gallery")}
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="flex items-center gap-3">
@@ -989,26 +851,125 @@ export function AdminClient({
                 type="text"
                 required
                 value={form.image_url}
-                onChange={(e) => setForm({ ...form, image_url: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm((prev) => ({
+                    ...prev,
+                    image_url: val,
+                    gallery_images: Array.from(
+                      new Set([val, ...prev.gallery_images].filter(Boolean))
+                    ),
+                  }));
+                }}
                 className="w-full rounded-sm border border-[#D4AF37]/50 px-3 py-2 text-sm"
               />
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              {PRESET_IMAGES.map((img) => (
+            {/* Active Gallery Thumbnails */}
+            <div className="space-y-2 border-t border-[#E8E4DC] pt-3">
+              <p className="font-semibold uppercase text-[11px] text-[#08414A]">
+                {t.admin.fields.gallery} ({form.gallery_images.length})
+              </p>
+
+              <div className="flex flex-wrap gap-2.5">
+                {form.gallery_images.map((imgUrl, idx) => {
+                  const isPrimary = form.image_url === imgUrl;
+                  return (
+                    <div
+                      key={`${imgUrl}-${idx}`}
+                      className={`relative group h-16 w-16 rounded-sm border-2 overflow-hidden ${
+                        isPrimary ? "border-[#08414A]" : "border-[#E8E4DC]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setForm((prev) => ({ ...prev, image_url: imgUrl }))}
+                        title={isPrimary ? "Primary image" : "Click to set as primary"}
+                        className="h-full w-full"
+                      >
+                        <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                      </button>
+                      {!isPrimary && (
+                        <button
+                          type="button"
+                          aria-label="Remove gallery image"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              gallery_images: prev.gallery_images.filter(
+                                (u) => u !== imgUrl
+                              ),
+                            }))
+                          }
+                          className="absolute top-0.5 inset-e-0.5 rounded-full bg-[#B42318] p-0.5 text-white opacity-90 hover:opacity-100"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="text"
+                  value={galleryUrlInput}
+                  onChange={(e) => setGalleryUrlInput(e.target.value)}
+                  placeholder="/images/... or https://..."
+                  className="flex-1 rounded-sm border border-[#E8E4DC] px-3 py-1.5 text-xs"
+                />
                 <button
-                  key={img}
                   type="button"
-                  onClick={() => setForm({ ...form, image_url: img })}
-                  className={`h-10 w-10 overflow-hidden rounded-sm border-2 ${
-                    form.image_url === img
-                      ? "border-[#08414A]"
-                      : "border-transparent opacity-70 hover:opacity-100"
-                  }`}
+                  onClick={() => {
+                    const url = galleryUrlInput.trim();
+                    if (!url) return;
+                    setForm((prev) => ({
+                      ...prev,
+                      gallery_images: Array.from(new Set([...prev.gallery_images, url])),
+                    }));
+                    setGalleryUrlInput("");
+                  }}
+                  className="rounded-sm border border-[#08414A]/40 px-3 py-1.5 text-[11px] font-semibold text-[#08414A] hover:bg-[#08414A] hover:text-[#F7F5EF]"
                 >
-                  <img src={img} alt="" className="h-full w-full object-cover" />
+                  + Add URL
                 </button>
-              ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2 border-t border-[#E8E4DC] pt-3">
+              {PRESET_IMAGES.map((img) => {
+                const inGallery = form.gallery_images.includes(img);
+                return (
+                  <button
+                    key={img}
+                    type="button"
+                    title="Click to toggle in gallery"
+                    onClick={() =>
+                      setForm((prev) => {
+                        const exists = prev.gallery_images.includes(img);
+                        if (exists && prev.image_url !== img) {
+                          return {
+                            ...prev,
+                            gallery_images: prev.gallery_images.filter((u) => u !== img),
+                          };
+                        }
+                        return {
+                          ...prev,
+                          gallery_images: Array.from(new Set([...prev.gallery_images, img])),
+                        };
+                      })
+                    }
+                    className={`h-10 w-10 overflow-hidden rounded-sm border-2 ${
+                      inGallery
+                        ? "border-[#08414A]"
+                        : "border-transparent opacity-65 hover:opacity-100"
+                    }`}
+                  >
+                    <img src={img} alt="" className="h-full w-full object-cover" />
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1030,6 +991,97 @@ export function AdminClient({
                 : t.admin.createProduct}
           </button>
         </form>
+      </dialog>
+
+      {/* Modern Delete Confirmation Dialog */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby="delete-confirm-title"
+        closedby="any"
+        onClose={() => setDeleteTarget(null)}
+        onClick={(e) => {
+          if (e.target === deleteDialogRef.current) closeDeleteModal();
+        }}
+        className="w-full max-w-md rounded-xl bg-white p-0 shadow-2xl"
+      >
+        {deleteTarget && (
+          <div className="overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#E8E4DC] bg-[#FEF3F2] px-6 py-4">
+              <div className="flex items-center gap-2.5 text-[#B42318]">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#B42318]/10">
+                  <AlertTriangle className="h-4 w-4" />
+                </span>
+                <h1
+                  id="delete-confirm-title"
+                  className="font-serif-luxury text-lg font-semibold text-[#7A271A]"
+                >
+                  {locale === "ar" ? "تأكيد حذف المنتج" : "Confirm Piece Deletion"}
+                </h1>
+              </div>
+              <button
+                type="button"
+                onClick={closeDeleteModal}
+                className="rounded-md p-1 text-[#7A271A] hover:bg-[#B42318]/10"
+                aria-label={t.checkout.close}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              <p className="text-sm text-[#46443F] leading-relaxed">
+                {t.admin.confirmDelete}
+              </p>
+
+              <div className="flex items-center gap-3.5 rounded-lg border border-[#E8E4DC] bg-[#F7F5EF]/70 p-3">
+                <img
+                  src={deleteTarget.image_url}
+                  alt={deleteTarget.name_en}
+                  className="h-14 w-14 rounded-md border border-[#E8E4DC] bg-white object-cover shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold tracking-widest text-[#B39252] uppercase">
+                    {deleteTarget.brand}
+                  </p>
+                  <p className="font-serif-luxury text-base font-semibold text-[#1F1F1F] truncate">
+                    {locale === "ar" ? deleteTarget.name_ar : deleteTarget.name_en}
+                  </p>
+                  <p className="text-xs text-[#5C5A55]">
+                    {formatPrice(deleteTarget.price)} · {deleteTarget.stock}{" "}
+                    {locale === "ar" ? "في المخزون" : "in stock"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={closeDeleteModal}
+                  disabled={deleting}
+                  className="rounded-lg border border-[#E8E4DC] bg-white px-4 py-2.5 text-xs font-semibold text-[#1F1F1F] hover:bg-[#F7F5EF]"
+                >
+                  {locale === "ar" ? "إلغاء" : "Cancel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDeleteProduct}
+                  disabled={deleting}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#B42318] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#912018] disabled:opacity-60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {deleting
+                      ? "..."
+                      : locale === "ar"
+                        ? "حذف نهائي"
+                        : "Delete Piece"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </dialog>
     </div>
   );

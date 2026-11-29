@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
-  DOLLARS_PER_REDEMPTION_UNIT,
+  JD_PER_REDEMPTION_UNIT,
   POINTS_REDEMPTION_UNIT,
 } from "@/constants/loyalty";
 import { formatPrice, translateTier } from "@/lib/utils/format";
@@ -92,7 +92,7 @@ export function AuthModal() {
 
   const rewardValue = user
     ? Math.floor(user.loyalty_points / POINTS_REDEMPTION_UNIT) *
-      DOLLARS_PER_REDEMPTION_UNIT
+      JD_PER_REDEMPTION_UNIT
     : 0;
 
   return (
@@ -170,8 +170,8 @@ export function AuthModal() {
                   <span className="inline-flex items-center gap-1.5 text-xs text-[#E8E4DC]">
                     <Sparkles className="h-4 w-4 text-[#D4AF37]" />
                     {locale === "ar"
-                      ? "تُضاف 1 نقطة مقابل كل $1 وتُستبدل عند الدفع"
-                      : "Earn 1 pt per $1 spent • Redeem 100 pts = $5"}
+                      ? "تُضاف 1 نقطة مقابل كل 1 د.أ وتُستبدل عند الدفع"
+                      : "Earn 1 pt per 1 JD spent • Redeem 100 pts = 5 JD"}
                   </span>
                 )}
 
@@ -188,10 +188,19 @@ export function AuthModal() {
 
             {/* Order History */}
             <section className="space-y-3">
-              <h3 className="flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-[#08414A] uppercase">
-                <Package className="h-4 w-4 text-[#B39252]" />
-                {t.auth.orderHistory}
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-[#08414A] uppercase">
+                  <Package className="h-4 w-4 text-[#B39252]" />
+                  {t.auth.orderHistory}
+                </h3>
+                <Link
+                  href="/orders/track"
+                  onClick={() => setAuthOpen(false)}
+                  className="text-[11px] font-semibold text-[#0E5B63] hover:underline"
+                >
+                  {t.footer.links.track}
+                </Link>
+              </div>
               {orders.length === 0 ? (
                 <p className="rounded-sm border border-[#E8E4DC] bg-white p-4 text-xs text-[#5C5A55]">
                   {t.auth.noOrders}

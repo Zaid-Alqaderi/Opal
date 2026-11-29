@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/db";
+import { getDb, hydrateProduct, hydrateProducts } from "@/lib/server/db";
 import { slugify } from "@/lib/utils/validation";
-import type { Product } from "@/types";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -10,28 +9,31 @@ export async function GET(req: NextRequest) {
   const brand = searchParams.get("brand");
   const q = searchParams.get("q")?.trim().toLowerCase();
 
-  const db = getDb();
-  let sql = "SELECT * FROM products WHERE 1=1";
-  const params: (string | number)[] = [];
+  const db = await getDb();
+  const conditions: string[] = [];
+  const params: unknown[] = [];
 
   if (category && category !== "all") {
-    sql += " AND category = ?";
     params.push(category);
+    conditions.push(`category = $${params.length}`);
   }
   if (brand && brand !== "all") {
-    sql += " AND UPPER(brand) = UPPER(?)";
     params.push(brand);
+    conditions.push(`UPPER(brand) = UPPER($${params.length})`);
   }
   if (q) {
-    sql +=
-      " AND (LOWER(name_en) LIKE ? OR LOWER(name_ar) LIKE ? OR LOWER(brand) LIKE ? OR LOWER(description_en) LIKE ? OR LOWER(description_ar) LIKE ?)";
-    const pattern = `%${q}%`;
-    params.push(pattern, pattern, pattern, pattern, pattern);
+    params.push(`%${q}%`);
+    const pIdx = `$${params.length}`;
+    conditions.push(
+      `(LOWER(name_en) LIKE ${pIdx} OR LOWER(name_ar) LIKE ${pIdx} OR LOWER(brand) LIKE ${pIdx} OR LOWER(description_en) LIKE ${pIdx} OR LOWER(description_ar) LIKE ${pIdx})`
+    );
   }
 
-  sql += " ORDER BY featured DESC, id ASC";
-  const products = db.prepare(sql).all(...params) as unknown as Product[];
-  return NextResponse.json({ products });
+  const whereClause =
+    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const sql = `SELECT * FROM products ${whereClause} ORDER BY featured DESC, id ASC`;
+  const rows = await db.query(sql, params);
+  return NextResponse.json({ products: hydrateProducts(rows) });
 }
 
 export async function POST(req: NextRequest) {
@@ -46,13 +48,30 @@ export async function POST(req: NextRequest) {
     const name_en = String(body.name_en ?? "").trim();
     const name_ar = String(body.name_ar ?? "").trim() || name_en;
     const description_en = String(body.description_en ?? "").trim();
-    const description_ar = String(body.description_ar ?? "").trim() || description_en;
+    const description_ar =
+      String(body.description_ar ?? "").trim() || description_en;
     const category = String(body.category ?? "watches").trim().toLowerCase();
     const price = Number(body.price);
     const stock = Number(body.stock ?? 0);
-    const image_url = String(body.image_url ?? "").trim() || "/images/watch-datejust.jpg";
+    const image_url =
+      String(body.image_url ?? "").trim() || "/images/watch-datejust.jpg";
     const badge = body.badge ? String(body.badge).trim() : null;
     const featured = body.featured === false || body.featured === 0 ? 0 : 1;
+
+    const galleryInput = Array.isArray(body.gallery_images)
+      ? body.gallery_images.filter(
+          (u: unknown) => typeof u === "string" && u.trim()
+        )
+      : [];
+    const gallery_images = JSON.stringify(
+      Array.from(new Set([image_url, ...galleryInput]))
+    );
+    const details_json = JSON.stringify(
+      body.details && typeof body.details === "object" ? body.details : {}
+    );
+    const variations_json = JSON.stringify(
+      Array.isArray(body.variations) ? body.variations : []
+    );
 
     if (!brand || !name_en || !description_en) {
       return NextResponse.json(
@@ -67,27 +86,35 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid price." }, { status: 400 });
     }
     if (!Number.isInteger(stock) || stock < 0) {
-      return NextResponse.json({ error: "Invalid stock quantity." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid stock quantity." },
+        { status: 400 }
+      );
     }
 
-    const db = getDb();
+    const db = await getDb();
     let baseSlug = slugify(`${brand}-${name_en}`);
     if (!baseSlug) baseSlug = `opal-piece-${Date.now()}`;
     let slug = baseSlug;
     let suffix = 1;
-    while (db.prepare("SELECT id FROM products WHERE slug = ?").get(slug)) {
+    while (
+      await db.queryOne("SELECT id FROM products WHERE slug = $1", [slug])
+    ) {
       slug = `${baseSlug}-${suffix++}`;
     }
 
-    const res = db
-      .prepare(
-        `INSERT INTO products (
-          slug, brand, name_en, name_ar, description_en, description_ar,
-          category, price, stock, image_url, badge, featured
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
+    const sku =
+      String(body.sku ?? "").trim().toUpperCase() ||
+      slug.toUpperCase().slice(0, 24);
+
+    const res = await db.execute(
+      `INSERT INTO products (
+        slug, sku, brand, name_en, name_ar, description_en, description_ar,
+        category, price, stock, image_url, gallery_images, details_json, variations_json, badge, featured
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+      [
         slug,
+        sku,
         brand,
         name_en,
         name_ar,
@@ -97,15 +124,20 @@ export async function POST(req: NextRequest) {
         price,
         stock,
         image_url,
+        gallery_images,
+        details_json,
+        variations_json,
         badge,
-        featured
-      );
+        featured,
+      ]
+    );
 
-    const product = db
-      .prepare("SELECT * FROM products WHERE id = ?")
-      .get(res.lastInsertRowid) as unknown as Product;
+    const row = (await db.queryOne<Record<string, unknown>>(
+      "SELECT * FROM products WHERE id = $1",
+      [res.insertId]
+    ))!;
 
-    return NextResponse.json({ product }, { status: 201 });
+    return NextResponse.json({ product: hydrateProduct(row) }, { status: 201 });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create product." },

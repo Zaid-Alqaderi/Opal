@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/db";
-import type { Product } from "@/types";
+import { getDb, hydrateProduct } from "@/lib/server/db";
+import { getActiveStorageAdapter } from "@/lib/server/storage";
 
 export async function PATCH(
   req: NextRequest,
@@ -18,23 +18,36 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid product ID." }, { status: 400 });
   }
 
-  const db = getDb();
-  const existing = db
-    .prepare("SELECT * FROM products WHERE id = ?")
-    .get(productId) as unknown as Product | undefined;
+  const db = await getDb();
+  const existingRow = await db.queryOne<Record<string, unknown>>(
+    "SELECT * FROM products WHERE id = $1",
+    [productId]
+  );
 
-  if (!existing) {
+  if (!existingRow) {
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
   }
 
+  const existing = hydrateProduct(existingRow);
+
   try {
     const body = await req.json();
+    const sku =
+      body.sku !== undefined
+        ? String(body.sku).trim().toUpperCase() || existing.sku
+        : existing.sku;
     const brand =
-      body.brand !== undefined ? String(body.brand).trim().toUpperCase() : existing.brand;
+      body.brand !== undefined
+        ? String(body.brand).trim().toUpperCase()
+        : existing.brand;
     const name_en =
-      body.name_en !== undefined ? String(body.name_en).trim() : existing.name_en;
+      body.name_en !== undefined
+        ? String(body.name_en).trim()
+        : existing.name_en;
     const name_ar =
-      body.name_ar !== undefined ? String(body.name_ar).trim() : existing.name_ar;
+      body.name_ar !== undefined
+        ? String(body.name_ar).trim()
+        : existing.name_ar;
     const description_en =
       body.description_en !== undefined
         ? String(body.description_en).trim()
@@ -50,7 +63,9 @@ export async function PATCH(
     const price = body.price !== undefined ? Number(body.price) : existing.price;
     const stock = body.stock !== undefined ? Number(body.stock) : existing.stock;
     const image_url =
-      body.image_url !== undefined ? String(body.image_url).trim() : existing.image_url;
+      body.image_url !== undefined
+        ? String(body.image_url).trim()
+        : existing.image_url;
     const badge =
       body.badge !== undefined
         ? body.badge
@@ -64,6 +79,28 @@ export async function PATCH(
           : 0
         : existing.featured;
 
+    const galleryInput =
+      body.gallery_images !== undefined && Array.isArray(body.gallery_images)
+        ? body.gallery_images.filter(
+            (u: unknown) => typeof u === "string" && u.trim()
+          )
+        : existing.gallery_images;
+    const gallery_images = JSON.stringify(
+      Array.from(new Set([image_url, ...galleryInput]))
+    );
+
+    const details_json = JSON.stringify(
+      body.details !== undefined && typeof body.details === "object"
+        ? body.details
+        : existing.details
+    );
+
+    const variations_json = JSON.stringify(
+      body.variations !== undefined && Array.isArray(body.variations)
+        ? body.variations
+        : existing.variations
+    );
+
     if (!["watches", "perfumes", "wallets", "gifts"].includes(category)) {
       return NextResponse.json({ error: "Invalid category." }, { status: 400 });
     }
@@ -74,31 +111,37 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid stock." }, { status: 400 });
     }
 
-    db.prepare(
+    await db.execute(
       `UPDATE products SET
-        brand = ?, name_en = ?, name_ar = ?, description_en = ?, description_ar = ?,
-        category = ?, price = ?, stock = ?, image_url = ?, badge = ?, featured = ?
-       WHERE id = ?`
-    ).run(
-      brand,
-      name_en,
-      name_ar,
-      description_en,
-      description_ar,
-      category,
-      price,
-      stock,
-      image_url,
-      badge,
-      featured,
-      productId
+        sku = $1, brand = $2, name_en = $3, name_ar = $4, description_en = $5, description_ar = $6,
+        category = $7, price = $8, stock = $9, image_url = $10, gallery_images = $11, details_json = $12, variations_json = $13, badge = $14, featured = $15
+       WHERE id = $16`,
+      [
+        sku,
+        brand,
+        name_en,
+        name_ar,
+        description_en,
+        description_ar,
+        category,
+        price,
+        stock,
+        image_url,
+        gallery_images,
+        details_json,
+        variations_json,
+        badge,
+        featured,
+        productId,
+      ]
     );
 
-    const updated = db
-      .prepare("SELECT * FROM products WHERE id = ?")
-      .get(productId) as unknown as Product;
+    const updated = (await db.queryOne<Record<string, unknown>>(
+      "SELECT * FROM products WHERE id = $1",
+      [productId]
+    ))!;
 
-    return NextResponse.json({ product: updated });
+    return NextResponse.json({ product: hydrateProduct(updated) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update product." },
@@ -122,10 +165,47 @@ export async function DELETE(
     return NextResponse.json({ error: "Invalid product ID." }, { status: 400 });
   }
 
-  const db = getDb();
-  const result = db.prepare("DELETE FROM products WHERE id = ?").run(productId);
-  if (result.changes === 0) {
+  const db = await getDb();
+  const existingRow = await db.queryOne<Record<string, unknown>>(
+    "SELECT * FROM products WHERE id = $1",
+    [productId]
+  );
+
+  if (!existingRow) {
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
+  }
+
+  const existing = hydrateProduct(existingRow);
+  const result = await db.execute("DELETE FROM products WHERE id = $1", [
+    productId,
+  ]);
+  if (result.rowCount === 0) {
+    return NextResponse.json({ error: "Product not found." }, { status: 404 });
+  }
+
+  // Best-effort cleanup of uploaded R2/local images not referenced by remaining products
+  try {
+    const remainingRows = await db.query<Record<string, unknown>>(
+      "SELECT image_url, gallery_images FROM products"
+    );
+    const inUse = new Set<string>();
+    for (const r of remainingRows) {
+      inUse.add(String(r.image_url ?? ""));
+      try {
+        const g = JSON.parse(String(r.gallery_images ?? "[]")) as string[];
+        for (const u of g) inUse.add(u);
+      } catch {
+        // ignore
+      }
+    }
+    const storage = getActiveStorageAdapter();
+    for (const url of existing.gallery_images) {
+      if (!url.startsWith("/images/") && !inUse.has(url)) {
+        await storage.deleteImageByUrl(url);
+      }
+    }
+  } catch {
+    // ignore storage cleanup failure
   }
 
   return NextResponse.json({ deleted: true });

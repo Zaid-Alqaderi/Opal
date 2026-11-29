@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { WELCOME_BONUS_POINTS } from "@/constants/loyalty";
 import { setSessionCookie } from "@/lib/server/auth";
 import { computeTier, getDb, hashPassword } from "@/lib/server/db";
-import { WELCOME_BONUS_POINTS } from "@/constants/loyalty";
+import { sendWelcomeEmail } from "@/lib/server/email";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,15 +16,19 @@ export async function POST(req: NextRequest) {
 
     if (!name || !email || password.length < 8) {
       return NextResponse.json(
-        { error: "Full name, valid email, and password (8+ characters) are required." },
+        {
+          error:
+            "Full name, valid email, and password (8+ characters) are required.",
+        },
         { status: 400 }
       );
     }
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT id FROM users WHERE LOWER(email) = ?")
-      .get(email);
+    const db = await getDb();
+    const existing = await db.queryOne<{ id: number }>(
+      "SELECT id FROM users WHERE LOWER(email) = $1",
+      [email]
+    );
     if (existing) {
       return NextResponse.json(
         { error: "An account with this email already exists." },
@@ -36,77 +41,84 @@ export async function POST(req: NextRequest) {
     let totalPoints = WELCOME_BONUS_POINTS;
     let claimedOrderPts = 0;
 
-    db.exec("BEGIN");
-    try {
-      const insertRes = db
-        .prepare(
-          "INSERT INTO users (name, email, password_hash, role, loyalty_points) VALUES (?, ?, ?, 'customer', ?)"
-        )
-        .run(name, email, passwordHash, WELCOME_BONUS_POINTS);
+    await db.transaction(async (tx) => {
+      const insertRes = await tx.execute(
+        "INSERT INTO users (name, email, password_hash, role, loyalty_points) VALUES ($1, $2, $3, 'customer', $4) RETURNING id",
+        [name, email, passwordHash, WELCOME_BONUS_POINTS]
+      );
 
-      userId = Number(insertRes.lastInsertRowid);
+      userId = Number(insertRes.insertId);
 
-      db.prepare(
-        "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES (?, NULL, ?, ?)"
-      ).run(userId, WELCOME_BONUS_POINTS, "Opal Privé Welcome Gift");
+      await tx.execute(
+        "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES ($1, NULL, $2, $3)",
+        [userId, WELCOME_BONUS_POINTS, "Opal Privé Welcome Gift"]
+      );
 
       if (claimOrderNumber) {
-        const guestOrder = db
-          .prepare(
-            "SELECT id, points_earned, points_claimed, user_id FROM orders WHERE order_number = ?"
-          )
-          .get(claimOrderNumber) as
-          | {
-              id: number;
-              points_earned: number;
-              points_claimed: number;
-              user_id: number | null;
-            }
-          | undefined;
+        const guestOrder = await tx.queryOne<{
+          id: number;
+          points_earned: number;
+          points_claimed: number;
+          user_id: number | null;
+          payment_status: string;
+        }>(
+          "SELECT id, points_earned, points_claimed, user_id, payment_status FROM orders WHERE order_number = $1",
+          [claimOrderNumber]
+        );
 
-        if (guestOrder && guestOrder.user_id === null && guestOrder.points_claimed === 0) {
+        const isSettled =
+          guestOrder?.payment_status === "paid" ||
+          guestOrder?.payment_status === "cod_pending";
+
+        if (
+          guestOrder &&
+          guestOrder.user_id === null &&
+          guestOrder.points_claimed === 0 &&
+          isSettled
+        ) {
           claimedOrderPts = guestOrder.points_earned;
           totalPoints += claimedOrderPts;
-          db.prepare(
-            "UPDATE orders SET user_id = ?, is_guest = 0, points_claimed = 1 WHERE id = ?"
-          ).run(userId, guestOrder.id);
-          db.prepare("UPDATE users SET loyalty_points = ? WHERE id = ?").run(
-            totalPoints,
-            userId
+          await tx.execute(
+            "UPDATE orders SET user_id = $1, is_guest = 0, points_claimed = 1 WHERE id = $2",
+            [userId, guestOrder.id]
+          );
+          await tx.execute(
+            "UPDATE users SET loyalty_points = $1 WHERE id = $2",
+            [totalPoints, userId]
           );
           if (claimedOrderPts > 0) {
-            db.prepare(
-              "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES (?, ?, ?, ?)"
-            ).run(
-              userId,
-              guestOrder.id,
-              claimedOrderPts,
-              `Claimed points from order ${claimOrderNumber}`
+            await tx.execute(
+              "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES ($1, $2, $3, $4)",
+              [
+                userId,
+                guestOrder.id,
+                claimedOrderPts,
+                `Claimed points from order ${claimOrderNumber}`,
+              ]
             );
           }
         }
       }
-
-      db.exec("COMMIT");
-    } catch (txErr) {
-      db.exec("ROLLBACK");
-      throw txErr;
-    }
+    });
 
     await setSessionCookie(userId, "customer");
+    void sendWelcomeEmail({
+      to: email,
+      name,
+      welcomePoints: WELCOME_BONUS_POINTS,
+    });
 
-    const userRow = db
-      .prepare(
-        "SELECT id, name, email, role, loyalty_points, created_at FROM users WHERE id = ?"
-      )
-      .get(userId) as {
+    const userRow = (await db.queryOne<{
       id: number;
       name: string;
       email: string;
       role: "customer" | "admin";
       loyalty_points: number;
       created_at: string;
-    };
+    }>(
+      "SELECT id, name, email, role, loyalty_points, created_at FROM users WHERE id = $1",
+      [userId]
+    ))!;
 
     return NextResponse.json(
       {

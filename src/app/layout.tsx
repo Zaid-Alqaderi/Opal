@@ -2,10 +2,31 @@ import type { Metadata } from "next";
 import { OpalProvider } from "@/context/OpalContext";
 import "./globals.css";
 
+const appUrl =
+  process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://opal.luxury";
+
 export const metadata: Metadata = {
-  title: "OPAL أوبال | More Than A Collection",
+  metadataBase: new URL(appUrl),
+  title: {
+    default: "OPAL أوبال | More Than A Collection",
+    template: "%s | OPAL أوبال",
+  },
   description:
     "Curated luxury timepieces, signature perfumes, fine leather wallets, and bespoke gifting.",
+  openGraph: {
+    type: "website",
+    siteName: "OPAL أوبال",
+    title: "OPAL أوبال | More Than A Collection",
+    description:
+      "Curated luxury timepieces, signature perfumes, fine leather wallets, and bespoke gifting.",
+    locale: "en_JO",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "OPAL أوبال | More Than A Collection",
+    description:
+      "Curated luxury timepieces, signature perfumes, fine leather wallets, and bespoke gifting.",
+  },
 };
 
 export default function RootLayout({

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/db";
-import type { LoyaltyTransaction, Order, OrderItem } from "@/types";
+import { getDb, hydrateOrderItems } from "@/lib/server/db";
+import type { LoyaltyTransaction, Order } from "@/types";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -9,22 +9,24 @@ export async function GET() {
     return NextResponse.json({ user: null, orders: [], loyaltyTransactions: [] });
   }
 
-  const db = getDb();
-  const orders = db
-    .prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 20")
-    .all(user.id) as unknown as Order[];
+  const db = await getDb();
+  const orders = await db.query<Order>(
+    "SELECT * FROM orders WHERE user_id = $1 ORDER BY id DESC LIMIT 20",
+    [user.id]
+  );
 
   for (const order of orders) {
-    order.items = db
-      .prepare("SELECT * FROM order_items WHERE order_id = ?")
-      .all(order.id) as unknown as OrderItem[];
+    order.items = hydrateOrderItems(
+      await db.query("SELECT * FROM order_items WHERE order_id = $1", [
+        order.id,
+      ])
+    );
   }
 
-  const loyaltyTransactions = db
-    .prepare(
-      "SELECT * FROM loyalty_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 30"
-    )
-    .all(user.id) as unknown as LoyaltyTransaction[];
+  const loyaltyTransactions = await db.query<LoyaltyTransaction>(
+    "SELECT * FROM loyalty_transactions WHERE user_id = $1 ORDER BY id DESC LIMIT 30",
+    [user.id]
+  );
 
   return NextResponse.json({ user, orders, loyaltyTransactions });
 }

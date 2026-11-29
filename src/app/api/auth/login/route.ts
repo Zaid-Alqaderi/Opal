@@ -15,22 +15,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const row = db
-      .prepare(
-        "SELECT id, name, email, password_hash, role, loyalty_points, created_at FROM users WHERE LOWER(email) = ?"
-      )
-      .get(email) as
-      | {
-          id: number;
-          name: string;
-          email: string;
-          password_hash: string;
-          role: "customer" | "admin";
-          loyalty_points: number;
-          created_at: string;
-        }
-      | undefined;
+    const db = await getDb();
+    const row = await db.queryOne<{
+      id: number;
+      name: string;
+      email: string;
+      password_hash: string;
+      role: "customer" | "admin";
+      loyalty_points: number;
+      created_at: string;
+    }>(
+      "SELECT id, name, email, password_hash, role, loyalty_points, created_at FROM users WHERE LOWER(email) = $1",
+      [email]
+    );
 
     if (!row || !verifyPassword(password, row.password_hash)) {
       return NextResponse.json(

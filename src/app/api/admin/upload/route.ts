@@ -1,7 +1,6 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/server/auth";
+import { getActiveStorageAdapter } from "@/lib/server/storage";
 
 export async function POST(req: NextRequest) {
   const user = await getSessionUser();
@@ -13,7 +12,10 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
     const file = formData.get("file");
     if (!file || !(file instanceof File)) {
-      return NextResponse.json({ error: "No image file provided." }, { status: 400 });
+      return NextResponse.json(
+        { error: "No image file provided." },
+        { status: 400 }
+      );
     }
 
     const allowed = ["image/jpeg", "image/png", "image/webp", "image/avif"];
@@ -35,10 +37,10 @@ export async function POST(req: NextRequest) {
       file.type === "image/png"
         ? ".png"
         : file.type === "image/webp"
-        ? ".webp"
-        : file.type === "image/avif"
-        ? ".avif"
-        : ".jpg";
+          ? ".webp"
+          : file.type === "image/avif"
+            ? ".avif"
+            : ".jpg";
 
     const baseName = file.name
       .replace(/\.[^.]+$/, "")
@@ -47,13 +49,23 @@ export async function POST(req: NextRequest) {
       .slice(0, 40);
 
     const filename = `${Date.now()}-${baseName || "opal-item"}${ext}`;
-    const uploadsDir = path.join(process.cwd(), "public", "uploads");
-    await fs.mkdir(uploadsDir, { recursive: true });
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    await fs.writeFile(path.join(uploadsDir, filename), bytes);
+    const buffer = Buffer.from(await file.arrayBuffer());
 
-    return NextResponse.json({ url: `/uploads/${filename}` }, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: "Upload failed." }, { status: 500 });
+    const storage = getActiveStorageAdapter();
+    const uploaded = await storage.uploadImage({
+      buffer,
+      contentType: file.type,
+      filename,
+    });
+
+    return NextResponse.json(
+      { url: uploaded.url, key: uploaded.key, provider: uploaded.provider },
+      { status: 201 }
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Upload failed." },
+      { status: 500 }
+    );
   }
 }

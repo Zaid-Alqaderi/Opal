@@ -13,13 +13,12 @@ import {
   X,
 } from "lucide-react";
 import {
-  DOLLARS_PER_REDEMPTION_UNIT,
-  POINTS_PER_DOLLAR,
+  JD_PER_REDEMPTION_UNIT,
+  POINTS_PER_JD,
   POINTS_REDEMPTION_UNIT,
 } from "@/constants/loyalty";
 import { formatPrice } from "@/lib/utils/format";
 import type { Order, PaymentMethod, Product } from "@/types";
-import { formatVisaNumber, sanitizeDigits } from "@/lib/utils/validation";
 import { useOpal } from "@/context/OpalContext";
 
 interface CheckoutModalProps {
@@ -62,12 +61,9 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
   const [giftMessage, setGiftMessage] = useState("");
   const [giftWrap, setGiftWrap] = useState(true);
 
-  // Payment strictly Visa or COD (COD locked when isGift === true; NO Apple Pay)
+  // Payment strictly Visa (Hosted Gateway) or COD (COD locked when isGift === true; NO Apple Pay)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("visa");
-  const [cardHolder, setCardHolder] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
-  const [expiry, setExpiry] = useState("");
-  const [cvv, setCvv] = useState("");
+  const [gatewayProvider, setGatewayProvider] = useState<"paytabs" | "sandbox">("sandbox");
 
   // Loyalty redemption
   const [redeemEnabled, setRedeemEnabled] = useState(false);
@@ -91,8 +87,15 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
       if (user) {
         setCustomerName((prev) => prev || user.name);
         setCustomerEmail((prev) => prev || user.email);
-        setCardHolder((prev) => prev || user.name);
       }
+      fetch("/api/payments/config", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((cfg) => {
+          if (cfg?.provider === "paytabs" || cfg?.provider === "sandbox") {
+            setGatewayProvider(cfg.provider);
+          }
+        })
+        .catch(() => {});
       dlg.showModal();
     } else if (!checkoutOpen && dlg.open) {
       dlg.close();
@@ -109,18 +112,42 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
   const cartDetailed = cart
     .map((item) => {
       const product = products.find((p) => p.id === item.productId);
-      return product ? { ...item, product } : null;
+      if (!product) return null;
+      let delta = 0;
+      if (item.selectedOptions && product.variations?.length) {
+        for (const group of product.variations) {
+          const opt = group.options.find(
+            (o) => o.value === item.selectedOptions?.[group.id]
+          );
+          if (opt?.price_delta) delta += opt.price_delta;
+        }
+      }
+      return {
+        ...item,
+        unitPrice: Math.max(0, product.price + delta),
+        product,
+      };
     })
-    .filter((x): x is { productId: number; quantity: number; product: Product } => x !== null);
+    .filter(
+      (
+        x
+      ): x is {
+        productId: number;
+        quantity: number;
+        selectedOptions?: Record<string, string>;
+        unitPrice: number;
+        product: Product;
+      } => x !== null
+    );
 
   const subtotal = cartDetailed.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
+    (sum, item) => sum + item.unitPrice * item.quantity,
     0
   );
 
   // Max redeemable loyalty points (multiples of 100, up to 50% of subtotal)
   const maxRedeemBySubtotal =
-    Math.floor((subtotal * 0.5) / DOLLARS_PER_REDEMPTION_UNIT) *
+    Math.floor((subtotal * 0.5) / JD_PER_REDEMPTION_UNIT) *
     POINTS_REDEMPTION_UNIT;
   const maxRedeemByBalance = user
     ? Math.floor(user.loyalty_points / POINTS_REDEMPTION_UNIT) *
@@ -139,9 +166,9 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
   }, [redeemEnabled, user, maxRedeemable]);
 
   const discountAmount =
-    (pointsToRedeem / POINTS_REDEMPTION_UNIT) * DOLLARS_PER_REDEMPTION_UNIT;
+    (pointsToRedeem / POINTS_REDEMPTION_UNIT) * JD_PER_REDEMPTION_UNIT;
   const finalTotal = Math.max(0, subtotal - discountAmount);
-  const estimatedPointsEarned = Math.floor(finalTotal * POINTS_PER_DOLLAR);
+  const estimatedPointsEarned = Math.floor(finalTotal * POINTS_PER_JD);
 
   const handleClose = () => {
     setCheckoutOpen(false);
@@ -177,10 +204,7 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
           giftMessage,
           giftWrap,
           paymentMethod: isGift ? "visa" : paymentMethod,
-          visa:
-            paymentMethod === "visa" || isGift
-              ? { cardHolder, cardNumber, expiry, cvv }
-              : undefined,
+          locale,
           pointsToRedeem: user && redeemEnabled ? pointsToRedeem : 0,
         }),
       });
@@ -191,11 +215,19 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
         return;
       }
 
-      setConfirmedOrder(data.order);
       clearCart();
       setGiftIntent(false);
-      await refreshSession();
       onOrderSuccess();
+
+      // Online Visa payment redirects to hosted gateway (PayTabs Jordan or Sandbox)
+      if (data.paymentUrl) {
+        setCheckoutOpen(false);
+        window.location.assign(data.paymentUrl);
+        return;
+      }
+
+      setConfirmedOrder(data.order);
+      await refreshSession();
     } catch {
       setError("Network error while placing order.");
     } finally {
@@ -736,96 +768,27 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
                 </div>
               )}
 
-              {/* Built-in Visa Card Form */}
+              {/* Hosted Payment Gateway Info (PCI-safe redirect to PayTabs / Sandbox) */}
               {(paymentMethod === "visa" || isGift) && (
-                <div className="rounded-sm border border-[#D4AF37]/40 bg-[#F7F5EF] p-4 space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold uppercase tracking-wider text-[#08414A]">
+                <div className="rounded-sm border border-[#D4AF37]/40 bg-[#F7F5EF] p-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 font-semibold uppercase tracking-wider text-[#08414A]">
+                      <Lock className="h-3.5 w-3.5 text-[#B39252]" />
+                      <span>
+                        {gatewayProvider === "paytabs"
+                          ? "PayTabs Jordan • Hosted Visa Checkout"
+                          : "Hosted Visa Checkout • Sandbox Mode"}
+                      </span>
+                    </span>
+                    <span className="rounded bg-[#1A1F71] px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
                       VISA
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardHolder(customerName || "Opal Client");
-                        setCardNumber("4111 1111 1111 1111");
-                        setExpiry("12/29");
-                        setCvv("888");
-                      }}
-                      className="text-[11px] font-semibold text-[#0E5B63] underline-offset-2 hover:underline"
-                    >
-                      {t.checkout.fillDemoVisa}
-                    </button>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="sm:col-span-2">
-                      <label htmlFor="visa-holder" className="block font-semibold mb-1">
-                        {t.checkout.cardHolder} *
-                      </label>
-                      <input
-                        id="visa-holder"
-                        type="text"
-                        required
-                        autoComplete="cc-name"
-                        value={cardHolder}
-                        onChange={(e) => setCardHolder(e.target.value)}
-                        className="w-full rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label htmlFor="visa-number" className="block font-semibold mb-1">
-                        {t.checkout.cardNumber} *
-                      </label>
-                      <input
-                        id="visa-number"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        autoComplete="cc-number"
-                        placeholder="4xxx xxxx xxxx xxxx"
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(formatVisaNumber(e.target.value))}
-                        className="w-full rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2 text-sm tracking-wider"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="visa-exp" className="block font-semibold mb-1">
-                        {t.checkout.cardExpiry} *
-                      </label>
-                      <input
-                        id="visa-exp"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        autoComplete="cc-exp"
-                        placeholder="MM/YY"
-                        maxLength={5}
-                        value={expiry}
-                        onChange={(e) => {
-                          const d = sanitizeDigits(e.target.value).slice(0, 4);
-                          setExpiry(d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2)}` : d);
-                        }}
-                        className="w-full rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="visa-cvv" className="block font-semibold mb-1">
-                        {t.checkout.cardCvv} *
-                      </label>
-                      <input
-                        id="visa-cvv"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        autoComplete="cc-csc"
-                        placeholder="123"
-                        maxLength={3}
-                        value={cvv}
-                        onChange={(e) => setCvv(sanitizeDigits(e.target.value).slice(0, 3))}
-                        className="w-full rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2 text-sm"
-                      />
-                    </div>
-                  </div>
+                  <p className="text-[#5C5A55] leading-relaxed">
+                    {locale === "ar"
+                      ? `سيتم تحويلك إلى صفحة الدفع المشفّرة لإتمام سداد ${formatPrice(finalTotal)} بالدينار الأردني بأمان تام دون تخزين بيانات البطاقة على الموقع.`
+                      : `You will be redirected to our encrypted hosted payment page to complete your ${formatPrice(finalTotal)} payment in JOD securely. Card details are never stored on Opal servers.`}
+                  </p>
                 </div>
               )}
             </fieldset>

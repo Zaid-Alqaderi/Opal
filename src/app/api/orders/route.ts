@@ -1,54 +1,55 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/server/auth";
-import { getDb } from "@/lib/server/db";
 import {
-  DOLLARS_PER_REDEMPTION_UNIT,
-  POINTS_PER_DOLLAR,
+  JD_PER_REDEMPTION_UNIT,
+  POINTS_PER_JD,
   POINTS_REDEMPTION_UNIT,
 } from "@/constants/loyalty";
-import type { Order, OrderItem, Product } from "@/types";
-import { validateVisaDetails } from "@/lib/utils/validation";
+import { getSessionUser } from "@/lib/server/auth";
+import { getDb, hydrateOrderItems, hydrateProduct } from "@/lib/server/db";
+import { sendOrderConfirmationEmail } from "@/lib/server/email";
+import {
+  getActivePaymentGateway,
+  getOrderWithItemsByNumber,
+  markOrderFailedOrCancelled,
+} from "@/lib/server/payments";
+import type { Locale, Order, Product } from "@/types";
 
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
   const { searchParams } = new URL(req.url);
   const orderNumber = searchParams.get("orderNumber");
 
-  const db = getDb();
+  const db = await getDb();
 
   if (user?.role === "admin") {
-    const orders = db
-      .prepare("SELECT * FROM orders ORDER BY id DESC")
-      .all() as unknown as Order[];
+    const orders = await db.query<Order>(
+      "SELECT * FROM orders ORDER BY id DESC"
+    );
     for (const o of orders) {
-      o.items = db
-        .prepare("SELECT * FROM order_items WHERE order_id = ?")
-        .all(o.id) as unknown as OrderItem[];
+      o.items = hydrateOrderItems(
+        await db.query("SELECT * FROM order_items WHERE order_id = $1", [o.id])
+      );
     }
     return NextResponse.json({ orders });
   }
 
   if (orderNumber) {
-    const order = db
-      .prepare("SELECT * FROM orders WHERE order_number = ?")
-      .get(orderNumber) as unknown as Order | undefined;
+    const order = await getOrderWithItemsByNumber(orderNumber);
     if (!order) {
       return NextResponse.json({ error: "Order not found." }, { status: 404 });
     }
-    order.items = db
-      .prepare("SELECT * FROM order_items WHERE order_id = ?")
-      .all(order.id) as unknown as OrderItem[];
     return NextResponse.json({ order });
   }
 
   if (user) {
-    const orders = db
-      .prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC")
-      .all(user.id) as unknown as Order[];
+    const orders = await db.query<Order>(
+      "SELECT * FROM orders WHERE user_id = $1 ORDER BY id DESC",
+      [user.id]
+    );
     for (const o of orders) {
-      o.items = db
-        .prepare("SELECT * FROM order_items WHERE order_id = ?")
-        .all(o.id) as unknown as OrderItem[];
+      o.items = hydrateOrderItems(
+        await db.query("SELECT * FROM order_items WHERE order_id = $1", [o.id])
+      );
     }
     return NextResponse.json({ orders });
   }
@@ -75,6 +76,7 @@ export async function POST(req: NextRequest) {
     const shippingAddress = String(body.shippingAddress ?? "").trim();
     const shippingCity = String(body.shippingCity ?? "").trim();
     const shippingCountry = String(body.shippingCountry ?? "").trim();
+    const locale: Locale = body.locale === "ar" ? "ar" : "en";
 
     if (
       !customerName ||
@@ -121,7 +123,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Strict backend enforcement: Cash on Delivery is locked for gift orders
     if (isGift && paymentMethod === "cod") {
       return NextResponse.json(
         {
@@ -132,200 +133,293 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let cardLast4: string | null = null;
-    if (paymentMethod === "visa") {
-      const visaCheck = validateVisaDetails({
-        cardHolder: String(body.visa?.cardHolder ?? ""),
-        cardNumber: String(body.visa?.cardNumber ?? ""),
-        expiry: String(body.visa?.expiry ?? ""),
-        cvv: String(body.visa?.cvv ?? ""),
-      });
-      if (!visaCheck.ok) {
-        return NextResponse.json({ error: visaCheck.error }, { status: 400 });
-      }
-      cardLast4 = visaCheck.last4 ?? null;
-    }
+    const gateway = paymentMethod === "visa" ? getActivePaymentGateway() : null;
+    const paymentProvider = gateway ? gateway.id : "cod";
+    const initialPaymentStatus =
+      paymentMethod === "visa" ? "awaiting_payment" : "cod_pending";
+    const initialOrderStatus =
+      paymentMethod === "visa" ? "pending" : "confirmed";
 
-    const db = getDb();
+    const db = await getDb();
     let createdOrderId = 0;
     const orderNumber = `OPL-${new Date().getFullYear()}-${Math.floor(
       100000 + Math.random() * 900000
     )}`;
 
-    db.exec("BEGIN");
     try {
-      let subtotal = 0;
-      const resolvedItems: {
-        product: Product;
-        quantity: number;
-      }[] = [];
+      await db.transaction(async (tx) => {
+        let subtotal = 0;
+        const resolvedItems: {
+          product: Product;
+          quantity: number;
+          unitPrice: number;
+          selectedOptions: Record<string, string>;
+        }[] = [];
 
-      for (const rawItem of itemsInput) {
-        const pid = Number(rawItem.productId);
-        const qty = Number(rawItem.quantity);
-        if (!Number.isInteger(pid) || !Number.isInteger(qty) || qty <= 0) {
-          throw new Error("Invalid cart item quantity.");
-        }
-        const product = db
-          .prepare("SELECT * FROM products WHERE id = ?")
-          .get(pid) as unknown as Product | undefined;
-        if (!product) {
-          throw new Error("A product in your bag is no longer available.");
-        }
-        if (product.stock < qty) {
-          throw new Error(
-            `Insufficient stock for ${product.brand} ${product.name_en} (${product.stock} remaining).`
+        for (const rawItem of itemsInput) {
+          const pid = Number(rawItem.productId);
+          const qty = Number(rawItem.quantity);
+          if (!Number.isInteger(pid) || !Number.isInteger(qty) || qty <= 0) {
+            throw new Error("Invalid cart item quantity.");
+          }
+          const productRow = await tx.queryOne<Record<string, unknown>>(
+            "SELECT * FROM products WHERE id = $1",
+            [pid]
           );
+          if (!productRow) {
+            throw new Error("A product in your bag is no longer available.");
+          }
+          const product = hydrateProduct(productRow);
+
+          if (product.stock < qty) {
+            throw new Error(
+              `Insufficient stock for ${product.brand} ${product.name_en} (${product.stock} remaining).`
+            );
+          }
+
+          // Server-side variant validation & price_delta calculation
+          const rawOpts =
+            rawItem.selectedOptions &&
+            typeof rawItem.selectedOptions === "object"
+              ? (rawItem.selectedOptions as Record<string, unknown>)
+              : {};
+          const selectedOptions: Record<string, string> = {};
+          let delta = 0;
+
+          for (const group of product.variations) {
+            const chosenVal =
+              rawOpts[group.id] !== undefined
+                ? String(rawOpts[group.id])
+                : group.options[0]?.value;
+            const matchedOpt = group.options.find((o) => o.value === chosenVal);
+            if (!matchedOpt) {
+              throw new Error(
+                `Invalid option selected for ${product.name_en} (${group.name}).`
+              );
+            }
+            if (matchedOpt.stock !== undefined && matchedOpt.stock < qty) {
+              throw new Error(
+                `Insufficient stock for ${product.name_en} (${matchedOpt.label}).`
+              );
+            }
+            selectedOptions[group.id] = matchedOpt.value;
+            if (matchedOpt.price_delta) delta += matchedOpt.price_delta;
+          }
+
+          const unitPrice = Math.max(0, Number(product.price) + delta);
+          subtotal += unitPrice * qty;
+          resolvedItems.push({
+            product,
+            quantity: qty,
+            unitPrice,
+            selectedOptions,
+          });
         }
-        subtotal += product.price * qty;
-        resolvedItems.push({ product, quantity: qty });
-      }
 
-      // Loyalty points redemption (only for logged-in users)
-      let pointsRedeemed = 0;
-      let discountAmount = 0;
+        let pointsRedeemed = 0;
+        let discountAmount = 0;
 
-      const requestedRedeem = Number(body.pointsToRedeem ?? 0);
-      if (sessionUser && requestedRedeem > 0) {
-        const userRow = db
-          .prepare("SELECT loyalty_points FROM users WHERE id = ?")
-          .get(sessionUser.id) as { loyalty_points: number } | undefined;
-        const availablePts = userRow?.loyalty_points ?? 0;
-        const maxDiscountDollars = subtotal * 0.5;
-        const maxRedeemBySubtotal =
-          Math.floor(maxDiscountDollars / DOLLARS_PER_REDEMPTION_UNIT) *
-          POINTS_REDEMPTION_UNIT;
-        const maxRedeemByBalance =
-          Math.floor(availablePts / POINTS_REDEMPTION_UNIT) *
-          POINTS_REDEMPTION_UNIT;
-        const safeCap = Math.min(maxRedeemBySubtotal, maxRedeemByBalance);
+        const requestedRedeem = Number(body.pointsToRedeem ?? 0);
+        if (sessionUser && requestedRedeem > 0) {
+          const userRow = await tx.queryOne<{ loyalty_points: number }>(
+            "SELECT loyalty_points FROM users WHERE id = $1",
+            [sessionUser.id]
+          );
+          const availablePts = Number(userRow?.loyalty_points ?? 0);
+          const maxDiscountJd = subtotal * 0.5;
+          const maxRedeemBySubtotal =
+            Math.floor(maxDiscountJd / JD_PER_REDEMPTION_UNIT) *
+            POINTS_REDEMPTION_UNIT;
+          const maxRedeemByBalance =
+            Math.floor(availablePts / POINTS_REDEMPTION_UNIT) *
+            POINTS_REDEMPTION_UNIT;
+          const safeCap = Math.min(maxRedeemBySubtotal, maxRedeemByBalance);
 
-        const normalizedRedeem =
-          Math.floor(requestedRedeem / POINTS_REDEMPTION_UNIT) *
-          POINTS_REDEMPTION_UNIT;
-        pointsRedeemed = Math.min(normalizedRedeem, safeCap);
-        discountAmount =
-          (pointsRedeemed / POINTS_REDEMPTION_UNIT) * DOLLARS_PER_REDEMPTION_UNIT;
-      }
+          const normalizedRedeem =
+            Math.floor(requestedRedeem / POINTS_REDEMPTION_UNIT) *
+            POINTS_REDEMPTION_UNIT;
+          pointsRedeemed = Math.min(normalizedRedeem, safeCap);
+          discountAmount =
+            (pointsRedeemed / POINTS_REDEMPTION_UNIT) * JD_PER_REDEMPTION_UNIT;
+        }
 
-      const shippingFee = 0; // Complimentary worldwide insured shipping
-      const total = Math.max(0, subtotal - discountAmount + shippingFee);
-      const pointsEarned = Math.floor(total * POINTS_PER_DOLLAR);
-      const isGuest = sessionUser ? 0 : 1;
-      const pointsClaimed = sessionUser ? 1 : 0;
+        const shippingFee = 0; // Kept 0 until client specifies delivery rates
+        const total = Math.max(0, subtotal - discountAmount + shippingFee);
+        const pointsEarned = Math.floor(total * POINTS_PER_JD);
+        const isGuest = sessionUser ? 0 : 1;
+        const pointsClaimed = sessionUser && paymentMethod === "cod" ? 1 : 0;
 
-      const orderRes = db
-        .prepare(
+        const orderRes = await tx.execute(
           `INSERT INTO orders (
             order_number, user_id, is_guest,
             customer_name, customer_email, customer_phone,
             shipping_address, shipping_city, shipping_country,
             is_gift, recipient_name, recipient_phone, recipient_address, recipient_city, recipient_country,
             gift_message, gift_wrap,
-            payment_method, card_last4,
+            payment_method, payment_provider, payment_status, card_last4,
             subtotal, discount_amount, shipping_fee, total,
             points_redeemed, points_earned, points_claimed, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')`
-        )
-        .run(
-          orderNumber,
-          sessionUser ? sessionUser.id : null,
-          isGuest,
-          customerName,
-          customerEmail,
-          customerPhone,
-          shippingAddress,
-          shippingCity,
-          shippingCountry,
-          isGift ? 1 : 0,
-          recipientName,
-          recipientPhone,
-          recipientAddress,
-          recipientCity,
-          recipientCountry,
-          giftMessage,
-          giftWrap,
-          paymentMethod,
-          cardLast4,
-          subtotal,
-          discountAmount,
-          shippingFee,
-          total,
-          pointsRedeemed,
-          pointsEarned,
-          pointsClaimed
-        );
-
-      createdOrderId = Number(orderRes.lastInsertRowid);
-
-      const insertItem = db.prepare(
-        `INSERT INTO order_items (
-          order_id, product_id, product_name_en, product_name_ar,
-          brand, image_url, unit_price, quantity
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      const decrementStock = db.prepare(
-        "UPDATE products SET stock = stock - ? WHERE id = ?"
-      );
-
-      for (const { product, quantity } of resolvedItems) {
-        insertItem.run(
-          createdOrderId,
-          product.id,
-          product.name_en,
-          product.name_ar,
-          product.brand,
-          product.image_url,
-          product.price,
-          quantity
-        );
-        decrementStock.run(quantity, product.id);
-      }
-
-      if (sessionUser) {
-        if (pointsRedeemed > 0) {
-          db.prepare(
-            "UPDATE users SET loyalty_points = loyalty_points - ? WHERE id = ?"
-          ).run(pointsRedeemed, sessionUser.id);
-          db.prepare(
-            "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES (?, ?, ?, ?)"
-          ).run(
-            sessionUser.id,
-            createdOrderId,
-            -pointsRedeemed,
-            `Redeemed on order ${orderNumber}`
-          );
-        }
-        if (pointsEarned > 0) {
-          db.prepare(
-            "UPDATE users SET loyalty_points = loyalty_points + ? WHERE id = ?"
-          ).run(pointsEarned, sessionUser.id);
-          db.prepare(
-            "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES (?, ?, ?, ?)"
-          ).run(
-            sessionUser.id,
-            createdOrderId,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29) RETURNING id`,
+          [
+            orderNumber,
+            sessionUser ? sessionUser.id : null,
+            isGuest,
+            customerName,
+            customerEmail,
+            customerPhone,
+            shippingAddress,
+            shippingCity,
+            shippingCountry,
+            isGift ? 1 : 0,
+            recipientName,
+            recipientPhone,
+            recipientAddress,
+            recipientCity,
+            recipientCountry,
+            giftMessage,
+            giftWrap,
+            paymentMethod,
+            paymentProvider,
+            initialPaymentStatus,
+            null,
+            subtotal,
+            discountAmount,
+            shippingFee,
+            total,
+            pointsRedeemed,
             pointsEarned,
-            `Earned from order ${orderNumber}`
+            pointsClaimed,
+            initialOrderStatus,
+          ]
+        );
+
+        createdOrderId = Number(orderRes.insertId);
+
+        for (const { product, quantity, unitPrice, selectedOptions } of resolvedItems) {
+          await tx.execute(
+            `INSERT INTO order_items (
+              order_id, product_id, product_name_en, product_name_ar,
+              brand, image_url, unit_price, quantity, selected_options_json
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [
+              createdOrderId,
+              product.id,
+              product.name_en,
+              product.name_ar,
+              product.brand,
+              product.image_url,
+              unitPrice,
+              quantity,
+              JSON.stringify(selectedOptions),
+            ]
+          );
+          await tx.execute(
+            "UPDATE products SET stock = stock - $1 WHERE id = $2",
+            [quantity, product.id]
           );
         }
-      }
 
-      db.exec("COMMIT");
+        if (sessionUser) {
+          if (pointsRedeemed > 0) {
+            await tx.execute(
+              "UPDATE users SET loyalty_points = loyalty_points - $1 WHERE id = $2",
+              [pointsRedeemed, sessionUser.id]
+            );
+            await tx.execute(
+              "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES ($1, $2, $3, $4)",
+              [
+                sessionUser.id,
+                createdOrderId,
+                -pointsRedeemed,
+                `Redeemed on order ${orderNumber}`,
+              ]
+            );
+          }
+          if (paymentMethod === "cod" && pointsEarned > 0) {
+            await tx.execute(
+              "UPDATE users SET loyalty_points = loyalty_points + $1 WHERE id = $2",
+              [pointsEarned, sessionUser.id]
+            );
+            await tx.execute(
+              "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES ($1, $2, $3, $4)",
+              [
+                sessionUser.id,
+                createdOrderId,
+                pointsEarned,
+                `Earned from order ${orderNumber}`,
+              ]
+            );
+          }
+        }
+      });
     } catch (txErr) {
-      db.exec("ROLLBACK");
       return NextResponse.json(
         { error: txErr instanceof Error ? txErr.message : "Order failed." },
         { status: 400 }
       );
     }
 
-    const order = db
-      .prepare("SELECT * FROM orders WHERE id = ?")
-      .get(createdOrderId) as unknown as Order;
-    order.items = db
-      .prepare("SELECT * FROM order_items WHERE order_id = ?")
-      .all(createdOrderId) as unknown as OrderItem[];
+    const order = (await getOrderWithItemsByNumber(orderNumber))!;
+
+    if (gateway) {
+      const origin = req.nextUrl.origin;
+      try {
+        const session = await gateway.initiatePayment({
+          order,
+          locale,
+          origin,
+        });
+
+        await db.execute(
+          "UPDATE orders SET payment_reference = $1 WHERE id = $2",
+          [session.reference, order.id]
+        );
+
+        await db.execute(
+          `INSERT INTO payment_events (order_id, provider, event_type, reference, status, payload_json)
+           VALUES ($1, $2, 'initiated', $3, 'awaiting_payment', $4)`,
+          [
+            order.id,
+            session.provider,
+            session.reference,
+            JSON.stringify({ total: order.total, currency: "JOD" }),
+          ]
+        );
+
+        const updatedOrder = (await getOrderWithItemsByNumber(orderNumber))!;
+        return NextResponse.json(
+          {
+            order: updatedOrder,
+            paymentUrl: session.paymentUrl,
+            provider: session.provider,
+          },
+          { status: 201 }
+        );
+      } catch (gwErr) {
+        await markOrderFailedOrCancelled({
+          orderNumber,
+          provider: gateway.id,
+          reference: "INIT_ERROR",
+          outcome: "failed",
+          eventType: "initiation_error",
+          rawPayload: {
+            message: gwErr instanceof Error ? gwErr.message : "Gateway error",
+          },
+        });
+        return NextResponse.json(
+          {
+            error:
+              gwErr instanceof Error
+                ? gwErr.message
+                : "Could not start payment gateway session.",
+          },
+          { status: 502 }
+        );
+      }
+    }
+
+    // COD order confirmed immediately -> notify registered users
+    void sendOrderConfirmationEmail(order);
 
     return NextResponse.json({ order }, { status: 201 });
   } catch (err) {
