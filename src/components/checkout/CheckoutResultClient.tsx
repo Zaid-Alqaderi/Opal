@@ -11,7 +11,7 @@ import {
   ShoppingBag,
   XCircle,
 } from "lucide-react";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { WELCOME_BONUS_POINTS } from "@/constants/loyalty";
 import { useOpal } from "@/context/OpalContext";
 import { formatPrice } from "@/lib/utils/format";
@@ -102,7 +102,7 @@ export function CheckoutResultClient({
   if (!order) {
     return (
       <div className="min-h-dvh ivory-marble-bg flex flex-col items-center justify-center px-6 text-center space-y-5">
-        <OpalLogo variant="dark" showCrest />
+        <BrandLogo surface="light" size="xl" priority locale={locale} />
         <h1 className="font-serif-luxury text-3xl font-semibold text-[#1F1F1F]">
           {locale === "ar" ? "الطلب غير موجود" : "Order Not Found"}
         </h1>
@@ -125,8 +125,24 @@ export function CheckoutResultClient({
   return (
     <div className="min-h-dvh ivory-marble-bg flex flex-col items-center justify-center px-4 py-12">
       <div className="w-full max-w-2xl rounded-xl border border-[#D4AF37]/40 bg-white overflow-hidden shadow-xl">
-        <div className="opal-marble-bg px-6 py-5 text-[#F7F5EF] flex items-center justify-between">
-          <OpalLogo variant="light" compact />
+        <div className="opal-marble-bg px-6 py-5 text-[#F7F5EF] flex items-center justify-between gap-3">
+          <Link
+            href="/"
+            className="inline-block rounded-lg"
+            aria-label={
+              locale === "ar"
+                ? "الرئيسية — دار أوبال الفاخرة"
+                : "OPAL Luxury Maison — Home"
+            }
+          >
+            <BrandLogo
+              surface="dark"
+              size="sm"
+              showWordmark
+              priority
+              locale={locale}
+            />
+          </Link>
           <span className="text-xs font-semibold tracking-[0.18em] text-[#D4AF37]">
             {order.order_number}
           </span>

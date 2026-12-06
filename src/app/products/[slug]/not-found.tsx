@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 
 export default function ProductNotFound() {
   return (
     <div className="min-h-dvh flex flex-col items-center justify-center ivory-marble-bg px-6 text-center space-y-5">
-      <OpalLogo variant="dark" showCrest />
+      <BrandLogo surface="light" size="xl" priority />
       <h1 className="font-serif-luxury text-3xl font-semibold text-[#1F1F1F]">
         Piece Not Found
       </h1>

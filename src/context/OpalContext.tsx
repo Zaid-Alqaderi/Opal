@@ -343,3 +343,7 @@ export function useOpal() {
   }
   return ctx;
 }
+
+export function useOptionalOpal() {
+  return useContext(OpalContext);
+}

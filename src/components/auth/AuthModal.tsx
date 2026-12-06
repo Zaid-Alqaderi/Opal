@@ -18,6 +18,7 @@ import {
   POINTS_REDEMPTION_UNIT,
 } from "@/constants/loyalty";
 import { formatPrice, translateTier } from "@/lib/utils/format";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useOpal } from "@/context/OpalContext";
 
 export function AuthModal() {
@@ -106,21 +107,24 @@ export function AuthModal() {
       }}
       className="w-full max-w-xl bg-[#F7F5EF] p-0"
     >
-      <div className="flex items-center justify-between border-b border-[#D4AF37]/30 bg-[#08414A] px-6 py-4 text-[#F7F5EF]">
-        <h1
-          id="auth-dialog-title"
-          className="font-serif-luxury text-lg font-semibold tracking-[0.14em] uppercase"
-        >
-          {user
-            ? t.auth.accountOverview
-            : mode === "login"
-              ? t.auth.signInTitle
-              : t.auth.registerTitle}
-        </h1>
+      <div className="flex items-center justify-between gap-3 border-b border-[#D4AF37]/30 bg-[#08414A] px-5 py-3.5 sm:px-6 text-[#F7F5EF]">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandLogo surface="dark" size="sm" locale={locale} />
+          <h1
+            id="auth-dialog-title"
+            className="font-serif-luxury text-base sm:text-lg font-semibold tracking-[0.14em] uppercase truncate"
+          >
+            {user
+              ? t.auth.accountOverview
+              : mode === "login"
+                ? t.auth.signInTitle
+                : t.auth.registerTitle}
+          </h1>
+        </div>
         <button
           type="button"
           onClick={() => setAuthOpen(false)}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-sm text-[#F7F5EF] hover:bg-[#0E5B63]"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-[#F7F5EF] hover:bg-[#0E5B63]"
           aria-label={t.checkout.close}
         >
           <X className="h-5 w-5" />

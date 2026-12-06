@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useOpal } from "@/context/OpalContext";
 import { formatPrice } from "@/lib/utils/format";
 import { formatVisaNumber, sanitizeDigits } from "@/lib/utils/validation";
@@ -73,7 +73,13 @@ export function SandboxPaymentClient({
         {/* Hosted Gateway Header */}
         <div className="opal-marble-bg px-6 py-5 text-[#F7F5EF] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <OpalLogo variant="light" compact />
+            <BrandLogo
+              surface="dark"
+              size="sm"
+              showWordmark
+              priority
+              locale={locale}
+            />
             <div className="border-s border-white/20 ps-3">
               <p className="text-[10px] font-semibold tracking-[0.22em] text-[#D4AF37] uppercase">
                 {locale === "ar"

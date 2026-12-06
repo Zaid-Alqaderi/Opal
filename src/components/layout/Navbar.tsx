@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useOpal } from "@/context/OpalContext";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import type { Category } from "@/types";
 
 interface NavbarProps {
@@ -95,7 +95,7 @@ export function Navbar({
       </div>
 
       {/* Main Navigation Row */}
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-4 px-4 py-2.5 sm:py-3">
         {/* Mobile menu button */}
         <button
           type="button"
@@ -108,8 +108,23 @@ export function Navbar({
         </button>
 
         {/* Brand Lockup */}
-        <Link href="/" className="shrink-0" aria-label="Opal Home">
-          <OpalLogo variant="dark" compact />
+        <Link
+          href="/"
+          className="shrink-0 rounded-xl"
+          aria-label={
+            locale === "ar"
+              ? "الرئيسية — دار أوبال الفاخرة"
+              : "OPAL Luxury Maison — Home"
+          }
+        >
+          <BrandLogo
+            surface="light"
+            size="md"
+            showWordmark
+            hideWordmarkOnSmallMobile
+            priority
+            locale={locale}
+          />
         </Link>
 
         {/* Desktop Nav Links */}

@@ -19,6 +19,7 @@ import {
 } from "@/constants/loyalty";
 import { formatPrice } from "@/lib/utils/format";
 import type { Order, PaymentMethod, Product } from "@/types";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useOpal } from "@/context/OpalContext";
 
 interface CheckoutModalProps {
@@ -275,17 +276,20 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
       onClose={handleClose}
       className="w-full max-w-3xl bg-[#F7F5EF] p-0"
     >
-      <div className="flex items-center justify-between border-b border-[#D4AF37]/30 bg-[#08414A] px-6 py-4 text-[#F7F5EF]">
-        <h1
-          id="checkout-dialog-title"
-          className="font-serif-luxury text-lg font-semibold tracking-[0.14em] uppercase"
-        >
-          {confirmedOrder ? t.checkout.successTitle : t.checkout.title}
-        </h1>
+      <div className="flex items-center justify-between gap-3 border-b border-[#D4AF37]/30 bg-[#08414A] px-5 py-3.5 sm:px-6 text-[#F7F5EF]">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandLogo surface="dark" size="sm" locale={locale} />
+          <h1
+            id="checkout-dialog-title"
+            className="font-serif-luxury text-base sm:text-lg font-semibold tracking-[0.14em] uppercase truncate"
+          >
+            {confirmedOrder ? t.checkout.successTitle : t.checkout.title}
+          </h1>
+        </div>
         <button
           type="button"
           onClick={handleClose}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-sm text-[#F7F5EF] hover:bg-[#0E5B63]"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-[#F7F5EF] hover:bg-[#0E5B63]"
           aria-label={t.checkout.close}
         >
           <X className="h-5 w-5" />

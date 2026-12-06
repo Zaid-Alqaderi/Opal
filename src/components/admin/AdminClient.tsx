@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils/format";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useOpal } from "@/context/OpalContext";
 import type {
   Category,
@@ -349,7 +349,13 @@ export function AdminClient({
       <div className="min-h-dvh flex flex-col items-center justify-center ivory-marble-bg px-4 py-12">
         <div className="w-full max-w-md rounded-xl border border-[#D4AF37]/40 bg-white overflow-hidden shadow-xl">
           <div className="opal-marble-bg px-6 py-7 text-center text-[#F7F5EF]">
-            <OpalLogo variant="light" showCrest />
+            <BrandLogo
+              surface="dark"
+              size="xl"
+              priority
+              locale={locale}
+              className="mx-auto"
+            />
             <h1 className="mt-4 font-serif-luxury text-xl font-semibold tracking-[0.16em] uppercase">
               {t.admin.accessDenied}
             </h1>
@@ -427,11 +433,26 @@ export function AdminClient({
       {/* Modern Sticky Admin Workspace Bar */}
       <header className="sticky top-0 z-30 border-b border-[#D4AF37]/30 bg-[#052E35]/95 backdrop-blur-md text-[#F7F5EF]">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-4">
-            <Link href="/" aria-label="Opal Storefront">
-              <OpalLogo variant="light" compact />
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <Link
+              href="/"
+              className="shrink-0 rounded-lg"
+              aria-label={
+                locale === "ar"
+                  ? "العودة إلى واجهة متجر أوبال"
+                  : "OPAL Storefront"
+              }
+            >
+              <BrandLogo
+                surface="dark"
+                size="sm"
+                showWordmark
+                hideWordmarkOnSmallMobile
+                priority
+                locale={locale}
+              />
             </Link>
-            <div className="border-s border-[#D4AF37]/30 ps-4">
+            <div className="border-s border-[#D4AF37]/30 ps-3.5 sm:ps-4">
               <h1 className="font-serif-luxury text-base sm:text-lg font-semibold tracking-[0.14em] uppercase flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-[#D4AF37]" />
                 {t.admin.title}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Gift, Lock, Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { formatPrice } from "@/lib/utils/format";
 import type { Product } from "@/types";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { useOpal } from "@/context/OpalContext";
 
 interface CartDrawerProps {
@@ -86,16 +87,19 @@ export function CartDrawer({ products }: CartDrawerProps) {
       className="cart-drawer-dialog bg-[#F7F5EF] p-0"
     >
       {/* Top Header matching right-side cart reference */}
-      <div className="flex items-center justify-between border-b border-[#E8E4DC] bg-white px-6 py-4 text-[#1F1F1F]">
-        <div className="flex items-center gap-2.5">
-          <ShoppingBag className="h-5 w-5 text-[#08414A]" strokeWidth={1.7} />
-          <h1
-            id="cart-dialog-title"
-            className="text-xs font-semibold tracking-[0.18em] text-[#1F1F1F] uppercase"
-          >
-            {totalCount}{" "}
-            {totalCount === 1 ? t.cart.itemSingular : t.cart.itemPlural}
-          </h1>
+      <div className="flex items-center justify-between border-b border-[#E8E4DC] bg-white px-6 py-3.5 text-[#1F1F1F]">
+        <div className="flex items-center gap-3">
+          <BrandLogo surface="light" size="xs" locale={locale} />
+          <div className="flex items-center gap-2 border-s border-[#E8E4DC] ps-3">
+            <ShoppingBag className="h-4 w-4 text-[#08414A]" strokeWidth={1.7} />
+            <h1
+              id="cart-dialog-title"
+              className="text-xs font-semibold tracking-[0.18em] text-[#1F1F1F] uppercase"
+            >
+              {totalCount}{" "}
+              {totalCount === 1 ? t.cart.itemSingular : t.cart.itemPlural}
+            </h1>
+          </div>
         </div>
         <button
           type="button"

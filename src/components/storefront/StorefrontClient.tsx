@@ -20,7 +20,7 @@ import { CartDrawer } from "@/components/cart/CartDrawer";
 import { CheckoutModal } from "@/components/checkout/CheckoutModal";
 import { Navbar } from "@/components/layout/Navbar";
 import { useOpal } from "@/context/OpalContext";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 
 interface StorefrontClientProps {
   initialProducts: Product[];
@@ -565,7 +565,17 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
       <footer className="bg-[#052E35] text-[#E8E4DC] border-t border-[#D4AF37]/30">
         <div className="mx-auto max-w-7xl px-6 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10">
           <div className="space-y-4">
-            <OpalLogo variant="light" showCrest />
+            <Link
+              href="/"
+              className="inline-block rounded-2xl"
+              aria-label={
+                locale === "ar"
+                  ? "الرئيسية — دار أوبال الفاخرة"
+                  : "OPAL Luxury Maison — Home"
+              }
+            >
+              <BrandLogo surface="dark" size="xl" locale={locale} />
+            </Link>
             <p className="text-[11px] tracking-[0.2em] text-[#D4AF37] uppercase">
               {t.tagline}
             </p>

@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import Link from "next/link";
+import { BrandLogo } from "@/components/common/BrandLogo";
 
 export default function AppError({
   error,
@@ -17,9 +18,9 @@ export default function AppError({
   return (
     <main className="ivory-marble-bg min-h-screen flex items-center justify-center px-6 py-16 text-[#13222b]">
       <div className="max-w-lg w-full bg-white/95 border border-[#b09a68]/30 rounded-2xl shadow-lg p-8 md:p-10 text-center space-y-5">
-        <p className="text-xs uppercase tracking-[0.25em] text-[#8f7744] font-semibold">
-          OPAL أوبال
-        </p>
+        <div className="flex justify-center">
+          <BrandLogo surface="light" size="lg" />
+        </div>
         <h1 className="text-2xl md:text-3xl font-serif font-semibold text-[#13222b]">
           Something went wrong
         </h1>

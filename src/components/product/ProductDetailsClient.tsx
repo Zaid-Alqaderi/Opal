@@ -15,7 +15,7 @@ import {
 import { AuthModal } from "@/components/auth/AuthModal";
 import { CartDrawer } from "@/components/cart/CartDrawer";
 import { CheckoutModal } from "@/components/checkout/CheckoutModal";
-import { OpalLogo } from "@/components/common/OpalLogo";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { Navbar } from "@/components/layout/Navbar";
 import { ProductVariations } from "@/components/product/ProductVariations";
 import {
@@ -768,7 +768,17 @@ export function ProductDetailsClient({
 
       <footer className="mt-16 bg-[#052E35] text-[#E8E4DC] border-t border-[#D4AF37]/30 px-6 py-6">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 text-xs">
-          <OpalLogo variant="light" compact />
+          <Link
+            href="/"
+            className="inline-block rounded-lg"
+            aria-label={
+              locale === "ar"
+                ? "الرئيسية — دار أوبال الفاخرة"
+                : "OPAL Luxury Maison — Home"
+            }
+          >
+            <BrandLogo surface="dark" size="sm" showWordmark locale={locale} />
+          </Link>
           <span className="text-[#E8E4DC]/75">{t.footer.copyright}</span>
         </div>
       </footer>
