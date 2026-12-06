@@ -72,12 +72,27 @@ export async function PATCH(
           ? String(body.badge).trim()
           : null
         : existing.badge;
-    const featured =
-      body.featured !== undefined
-        ? body.featured === true || body.featured === 1
-          ? 1
-          : 0
-        : existing.featured;
+    const rawFeatured =
+      body.isFeatured !== undefined
+        ? body.isFeatured
+        : body.is_featured !== undefined
+          ? body.is_featured
+          : body.featured;
+    let isFeatured = existing.isFeatured;
+    if (rawFeatured !== undefined) {
+      if (
+        typeof rawFeatured !== "boolean" &&
+        rawFeatured !== 0 &&
+        rawFeatured !== 1
+      ) {
+        return NextResponse.json(
+          { error: "Invalid isFeatured value." },
+          { status: 400 }
+        );
+      }
+      isFeatured = rawFeatured === true || rawFeatured === 1;
+    }
+    const featured = isFeatured ? 1 : 0;
 
     const galleryInput =
       body.gallery_images !== undefined && Array.isArray(body.gallery_images)
@@ -114,8 +129,8 @@ export async function PATCH(
     await db.execute(
       `UPDATE products SET
         sku = $1, brand = $2, name_en = $3, name_ar = $4, description_en = $5, description_ar = $6,
-        category = $7, price = $8, stock = $9, image_url = $10, gallery_images = $11, details_json = $12, variations_json = $13, badge = $14, featured = $15
-       WHERE id = $16`,
+        category = $7, price = $8, stock = $9, image_url = $10, gallery_images = $11, details_json = $12, variations_json = $13, badge = $14, featured = $15, is_featured = $16
+       WHERE id = $17`,
       [
         sku,
         brand,
@@ -132,6 +147,7 @@ export async function PATCH(
         variations_json,
         badge,
         featured,
+        isFeatured,
         productId,
       ]
     );

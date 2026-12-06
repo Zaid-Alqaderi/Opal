@@ -80,7 +80,7 @@ export default async function ProductDetailsPage({
   }
 
   const allRows = await db.query(
-    "SELECT * FROM products ORDER BY featured DESC, id ASC"
+    "SELECT * FROM products ORDER BY is_featured DESC, id ASC"
   );
 
   const product = toPlain<Product>(hydrateProduct(row));

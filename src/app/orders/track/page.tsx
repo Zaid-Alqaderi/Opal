@@ -16,7 +16,7 @@ export default async function TrackOrdersPage() {
   const db = await getDb();
 
   const productRows = await db.query(
-    "SELECT * FROM products ORDER BY featured DESC, id ASC"
+    "SELECT * FROM products ORDER BY is_featured DESC, id ASC"
   );
   const products = toPlain<Product[]>(hydrateProducts(productRows));
 

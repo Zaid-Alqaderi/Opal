@@ -9,6 +9,7 @@ import {
   Coins,
   CreditCard,
   Gift,
+  Landmark,
   Layers,
   Package,
   ShoppingBag,
@@ -87,10 +88,12 @@ export function AdminAnalytics({
     const avgOrderValue =
       validOrders.length > 0 ? totalRevenue / validOrders.length : 0;
 
-    const visaOrders = validOrders.filter((o) => o.payment_method === "visa");
+    const cliqOrders = validOrders.filter((o) => o.payment_method === "cliq");
     const codOrders = validOrders.filter((o) => o.payment_method === "cod");
-    const visaRevenue = visaOrders.reduce((s, o) => s + o.total, 0);
+    const visaOrders = validOrders.filter((o) => o.payment_method === "visa");
+    const cliqRevenue = cliqOrders.reduce((s, o) => s + o.total, 0);
     const codRevenue = codOrders.reduce((s, o) => s + o.total, 0);
+    const visaRevenue = visaOrders.reduce((s, o) => s + o.total, 0);
 
     const giftOrders = validOrders.filter((o) => o.is_gift === 1);
     const memberOrders = validOrders.filter((o) => o.is_guest === 0);
@@ -236,10 +239,12 @@ export function AdminAnalytics({
     return {
       totalRevenue,
       avgOrderValue,
-      visaOrdersCount: visaOrders.length,
+      cliqOrdersCount: cliqOrders.length,
       codOrdersCount: codOrders.length,
-      visaRevenue,
+      visaOrdersCount: visaOrders.length,
+      cliqRevenue,
       codRevenue,
+      visaRevenue,
       giftOrdersCount: giftOrders.length,
       memberOrdersCount: memberOrders.length,
       validOrdersCount: validOrders.length,
@@ -258,9 +263,17 @@ export function AdminAnalytics({
     };
   }, [products, orders, locale]);
 
+  const cliqSharePct =
+    analytics.validOrdersCount > 0
+      ? Math.round((analytics.cliqOrdersCount / analytics.validOrdersCount) * 100)
+      : 0;
+  const codSharePct =
+    analytics.validOrdersCount > 0
+      ? Math.round((analytics.codOrdersCount / analytics.validOrdersCount) * 100)
+      : 0;
   const visaSharePct =
     analytics.validOrdersCount > 0
-      ? Math.round((analytics.visaOrdersCount / analytics.validOrdersCount) * 100)
+      ? Math.max(0, 100 - cliqSharePct - codSharePct)
       : 0;
   const giftSharePct =
     analytics.validOrdersCount > 0
@@ -514,27 +527,37 @@ export function AdminAnalytics({
 
           {/* Payment & Buyer Mix Bars */}
           <div className="space-y-3 border-t border-[#E8E4DC] pt-4 text-xs">
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span className="inline-flex items-center gap-1 font-medium text-[#1F1F1F]">
-                  <CreditCard className="h-3.5 w-3.5 text-[#08414A]" />
-                  Visa ({visaSharePct}%)
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 font-medium text-[#08414A]">
+                  <Landmark className="h-3.5 w-3.5 text-[#0E5B63]" />
+                  {locale === "ar" ? "CliQ" : "CliQ"} ({cliqSharePct}%)
                 </span>
-                <span className="text-[#5C5A55]">
-                  COD ({100 - (analytics.validOrdersCount > 0 ? visaSharePct : 100)}%)
+                <span className="font-medium text-[#8A6D35]">
+                  {locale === "ar" ? "عند الاستلام" : "COD"} ({codSharePct}%)
                 </span>
+                {analytics.visaOrdersCount > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[#5C5A55]">
+                    <CreditCard className="h-3 w-3" />
+                    {locale === "ar" ? "فيزا (سابق)" : "Visa (Legacy)"} ({visaSharePct}%)
+                  </span>
+                )}
               </div>
               <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#E8E4DC]">
                 <div
                   className="bg-[#08414A]"
-                  style={{ width: `${visaSharePct}%` }}
+                  style={{ width: `${cliqSharePct}%` }}
                 />
                 <div
                   className="bg-[#B39252]"
-                  style={{
-                    width: `${analytics.validOrdersCount > 0 ? 100 - visaSharePct : 0}%`,
-                  }}
+                  style={{ width: `${codSharePct}%` }}
                 />
+                {analytics.visaOrdersCount > 0 && (
+                  <div
+                    className="bg-[#64748B]"
+                    style={{ width: `${visaSharePct}%` }}
+                  />
+                )}
               </div>
             </div>
 
@@ -722,9 +745,17 @@ export function AdminAnalytics({
                       {order.customer_name}
                     </td>
                     <td className="py-3 px-4 text-[#5C5A55]">
-                      {order.payment_method === "visa"
-                        ? `Visa •••• ${order.card_last4 || "4242"}`
-                        : "COD"}
+                      {order.payment_method === "cliq"
+                        ? locale === "ar"
+                          ? "تحويل CliQ"
+                          : "CliQ Transfer"
+                        : order.payment_method === "visa"
+                          ? locale === "ar"
+                            ? `فيزا (سابق) •••• ${order.card_last4 || "4242"}`
+                            : `Visa (Legacy) •••• ${order.card_last4 || "4242"}`
+                          : locale === "ar"
+                            ? "عند الاستلام"
+                            : "COD"}
                     </td>
                     <td className="py-3 px-4 font-bold text-[#1F1F1F]">
                       {formatPrice(order.total)}

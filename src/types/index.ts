@@ -66,6 +66,7 @@ export interface Product {
   details: ProductDetails;
   variations: ProductVariationGroup[];
   badge: ProductBadge;
+  isFeatured: boolean;
   featured: number;
   created_at: string;
 }
@@ -91,9 +92,9 @@ export interface LoyaltyTransaction {
   created_at: string;
 }
 
-export type PaymentMethod = "visa" | "cod";
+export type PaymentMethod = "cliq" | "cod" | "visa";
 
-export type PaymentProvider = "paytabs" | "sandbox" | "cod";
+export type PaymentProvider = "cliq" | "paytabs" | "sandbox" | "cod";
 
 export type PaymentStatus =
   | "awaiting_payment"

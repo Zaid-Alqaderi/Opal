@@ -268,9 +268,11 @@ export function OrderTrackClient({
                     </div>
                     <p className="text-xs text-[#5C5A55]">
                       {order.created_at?.slice(0, 16).replace("T", " ")} ·{" "}
-                      {order.payment_method === "visa"
-                        ? `${order.payment_provider?.toUpperCase() || "VISA"} (${order.payment_status})`
-                        : t.checkout.codOption}
+                      {order.payment_method === "cliq"
+                        ? `${t.checkout.cliqOption} (${order.payment_status})`
+                        : order.payment_method === "visa"
+                          ? `${order.payment_provider?.toUpperCase() || "VISA"} (${order.payment_status})`
+                          : t.checkout.codOption}
                     </p>
                   </div>
 

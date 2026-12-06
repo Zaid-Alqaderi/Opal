@@ -7,12 +7,8 @@ import {
 import { getSessionUser } from "@/lib/server/auth";
 import { getDb, hydrateOrderItems, hydrateProduct } from "@/lib/server/db";
 import { sendOrderConfirmationEmail } from "@/lib/server/email";
-import {
-  getActivePaymentGateway,
-  getOrderWithItemsByNumber,
-  markOrderFailedOrCancelled,
-} from "@/lib/server/payments";
-import type { Locale, Order, Product } from "@/types";
+import { getOrderWithItemsByNumber } from "@/lib/server/payments";
+import type { Order, Product } from "@/types";
 
 export async function GET(req: NextRequest) {
   const user = await getSessionUser();
@@ -76,7 +72,6 @@ export async function POST(req: NextRequest) {
     const shippingAddress = String(body.shippingAddress ?? "").trim();
     const shippingCity = String(body.shippingCity ?? "").trim();
     const shippingCountry = String(body.shippingCountry ?? "").trim();
-    const locale: Locale = body.locale === "ar" ? "ar" : "en";
 
     if (
       !customerName ||
@@ -116,9 +111,30 @@ export async function POST(req: NextRequest) {
     }
 
     const paymentMethod = String(body.paymentMethod ?? "").trim().toLowerCase();
-    if (paymentMethod !== "visa" && paymentMethod !== "cod") {
+    if (paymentMethod === "visa" || paymentMethod === "card") {
       return NextResponse.json(
-        { error: "Opal only accepts Visa Card or Cash on Delivery." },
+        {
+          error:
+            "Visa card payments are currently unavailable. Please choose Cash on Delivery or complete your order via CliQ Transfer on WhatsApp.",
+        },
+        { status: 400 }
+      );
+    }
+    if (paymentMethod === "cliq") {
+      return NextResponse.json(
+        {
+          error:
+            "CliQ Transfer orders are verified via WhatsApp before confirmation. Please follow the CliQ checkout instructions to message our team.",
+        },
+        { status: 400 }
+      );
+    }
+    if (paymentMethod !== "cod") {
+      return NextResponse.json(
+        {
+          error:
+            "Unsupported payment method. Please select Cash on Delivery or complete a CliQ Transfer via WhatsApp.",
+        },
         { status: 400 }
       );
     }
@@ -127,18 +143,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Cash on Delivery is locked for gift orders. Please complete payment with Visa.",
+            "Cash on Delivery is locked for gift orders. Please complete your gift order via CliQ Transfer on WhatsApp.",
         },
         { status: 400 }
       );
     }
 
-    const gateway = paymentMethod === "visa" ? getActivePaymentGateway() : null;
-    const paymentProvider = gateway ? gateway.id : "cod";
-    const initialPaymentStatus =
-      paymentMethod === "visa" ? "awaiting_payment" : "cod_pending";
-    const initialOrderStatus =
-      paymentMethod === "visa" ? "pending" : "confirmed";
+    const paymentProvider = "cod";
+    const initialPaymentStatus = "cod_pending";
+    const initialOrderStatus = "confirmed";
 
     const db = await getDb();
     let createdOrderId = 0;
@@ -360,63 +373,6 @@ export async function POST(req: NextRequest) {
     }
 
     const order = (await getOrderWithItemsByNumber(orderNumber))!;
-
-    if (gateway) {
-      const origin = req.nextUrl.origin;
-      try {
-        const session = await gateway.initiatePayment({
-          order,
-          locale,
-          origin,
-        });
-
-        await db.execute(
-          "UPDATE orders SET payment_reference = $1 WHERE id = $2",
-          [session.reference, order.id]
-        );
-
-        await db.execute(
-          `INSERT INTO payment_events (order_id, provider, event_type, reference, status, payload_json)
-           VALUES ($1, $2, 'initiated', $3, 'awaiting_payment', $4)`,
-          [
-            order.id,
-            session.provider,
-            session.reference,
-            JSON.stringify({ total: order.total, currency: "JOD" }),
-          ]
-        );
-
-        const updatedOrder = (await getOrderWithItemsByNumber(orderNumber))!;
-        return NextResponse.json(
-          {
-            order: updatedOrder,
-            paymentUrl: session.paymentUrl,
-            provider: session.provider,
-          },
-          { status: 201 }
-        );
-      } catch (gwErr) {
-        await markOrderFailedOrCancelled({
-          orderNumber,
-          provider: gateway.id,
-          reference: "INIT_ERROR",
-          outcome: "failed",
-          eventType: "initiation_error",
-          rawPayload: {
-            message: gwErr instanceof Error ? gwErr.message : "Gateway error",
-          },
-        });
-        return NextResponse.json(
-          {
-            error:
-              gwErr instanceof Error
-                ? gwErr.message
-                : "Could not start payment gateway session.",
-          },
-          { status: 502 }
-        );
-      }
-    }
 
     // COD order confirmed immediately -> notify registered users
     void sendOrderConfirmationEmail(order);

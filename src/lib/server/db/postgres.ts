@@ -26,7 +26,27 @@ function wrapPoolClient(client: PoolClient): DbExecutor {
   };
 }
 
-export async function initPostgresSchema(pool: Pool) {
+export async function initPostgresSchema(
+  pool: Pool
+): Promise<{ addedIsFeaturedColumn: boolean }> {
+  const existingProductsTable = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = current_schema() AND table_name = 'products'
+    ) AS exists`
+  );
+  const existingIsFeaturedCol = await pool.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name = 'products'
+        AND column_name = 'is_featured'
+    ) AS exists`
+  );
+  const addedIsFeaturedColumn =
+    Boolean(existingProductsTable.rows[0]?.exists) &&
+    !Boolean(existingIsFeaturedCol.rows[0]?.exists);
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
@@ -56,6 +76,7 @@ export async function initPostgresSchema(pool: Pool) {
       variations_json TEXT NOT NULL DEFAULT '[]',
       badge TEXT,
       featured INTEGER NOT NULL DEFAULT 1,
+      is_featured BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -78,7 +99,7 @@ export async function initPostgresSchema(pool: Pool) {
       recipient_country TEXT,
       gift_message TEXT,
       gift_wrap INTEGER NOT NULL DEFAULT 0,
-      payment_method TEXT NOT NULL CHECK (payment_method IN ('visa', 'cod')),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('cliq', 'visa', 'cod')),
       payment_provider TEXT NOT NULL DEFAULT 'cod',
       payment_status TEXT NOT NULL DEFAULT 'cod_pending' CHECK (payment_status IN ('awaiting_payment', 'paid', 'failed', 'cancelled', 'cod_pending', 'refunded')),
       payment_reference TEXT,
@@ -140,12 +161,33 @@ export async function initPostgresSchema(pool: Pool) {
     ALTER TABLE products ADD COLUMN IF NOT EXISTS gallery_images TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE products ADD COLUMN IF NOT EXISTS details_json TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE products ADD COLUMN IF NOT EXISTS variations_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS is_featured BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_provider TEXT NOT NULL DEFAULT 'cod';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'cod_pending';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
     ALTER TABLE order_items ADD COLUMN IF NOT EXISTS selected_options_json TEXT NOT NULL DEFAULT '{}';
+
+    DO $$
+    DECLARE
+      r RECORD;
+    BEGIN
+      FOR r IN
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'orders'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%payment_method%'
+      LOOP
+        EXECUTE format('ALTER TABLE orders DROP CONSTRAINT %I', r.conname);
+      END LOOP;
+      ALTER TABLE orders
+        ADD CONSTRAINT orders_payment_method_check
+        CHECK (payment_method IN ('cliq', 'visa', 'cod'));
+    END $$;
   `);
+
+  return { addedIsFeaturedColumn };
 }
 
 export function createPostgresExecutor(connectionString: string): {

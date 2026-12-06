@@ -10,9 +10,11 @@ import {
   ImageIcon,
   LayoutGrid,
   List,
+  Loader2,
   Plus,
   RotateCcw,
   Search,
+  Star,
   Trash2,
 } from "lucide-react";
 import {
@@ -33,11 +35,17 @@ interface AdminInventoryViewProps {
   onDeleteProduct: (product: Product) => void;
   onQuickPatch: (
     product: Product,
-    patch: Partial<{ price: number; stock: number }>
+    patch: Partial<{ price: number; stock: number; isFeatured: boolean }>
   ) => Promise<boolean>;
 }
 
-type ProductSortCol = "name" | "category" | "price" | "stock" | "value";
+type ProductSortCol =
+  | "name"
+  | "category"
+  | "price"
+  | "stock"
+  | "value"
+  | "featured";
 
 interface RowDraft {
   price?: string;
@@ -60,6 +68,7 @@ export function AdminInventoryView({
   const [stockFilter, setStockFilter] = useState<
     "all" | "healthy" | "low" | "out"
   >("all");
+  const [featuredOnly, setFeaturedOnly] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [sortCol, setSortCol] = useState<ProductSortCol>("stock");
   const [sortDir, setSortDir] = useState<"ascending" | "descending">(
@@ -70,7 +79,25 @@ export function AdminInventoryView({
   // Unsaved inline edits for price & stock (only persisted when admin clicks Save / Submit)
   const [drafts, setDrafts] = useState<Record<number, RowDraft>>({});
   const [savingIds, setSavingIds] = useState<Record<number, boolean>>({});
+  const [togglingFeaturedIds, setTogglingFeaturedIds] = useState<
+    Record<number, boolean>
+  >({});
   const [savingAll, setSavingAll] = useState(false);
+
+  const featuredCount = useMemo(
+    () => products.filter((p) => p.isFeatured).length,
+    [products]
+  );
+
+  const handleToggleFeatured = async (p: Product) => {
+    if (togglingFeaturedIds[p.id]) return;
+    setTogglingFeaturedIds((prev) => ({ ...prev, [p.id]: true }));
+    try {
+      await onQuickPatch(p, { isFeatured: !p.isFeatured });
+    } finally {
+      setTogglingFeaturedIds((prev) => ({ ...prev, [p.id]: false }));
+    }
+  };
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: products.length };
@@ -166,6 +193,7 @@ export function AdminInventoryView({
     const filtered = products.filter((p) => {
       if (categoryFilter !== "all" && p.category !== categoryFilter)
         return false;
+      if (featuredOnly && !p.isFeatured) return false;
       if (stockFilter === "healthy" && p.stock <= 5) return false;
       if (stockFilter === "low" && (p.stock > 5 || p.stock === 0)) return false;
       if (stockFilter === "out" && p.stock !== 0) return false;
@@ -192,13 +220,24 @@ export function AdminInventoryView({
       if (sortCol === "stock") return factor * (a.stock - b.stock);
       if (sortCol === "value")
         return factor * (a.price * a.stock - b.price * b.stock);
+      if (sortCol === "featured")
+        return factor * (Number(a.isFeatured) - Number(b.isFeatured));
       if (sortCol === "category")
         return factor * collator.compare(a.category, b.category);
       const aName = `${a.brand} ${locale === "ar" ? a.name_ar : a.name_en}`;
       const bName = `${b.brand} ${locale === "ar" ? b.name_ar : b.name_en}`;
       return factor * collator.compare(aName, bName);
     });
-  }, [products, search, categoryFilter, stockFilter, sortCol, sortDir, locale]);
+  }, [
+    products,
+    search,
+    categoryFilter,
+    featuredOnly,
+    stockFilter,
+    sortCol,
+    sortDir,
+    locale,
+  ]);
 
   const toggleSort = (col: ProductSortCol) => {
     const nextDir =
@@ -271,6 +310,40 @@ export function AdminInventoryView({
                 );
               }
             )}
+
+            <span
+              className="mx-1 hidden h-5 w-px bg-[#E8E4DC] sm:inline-block"
+              aria-hidden="true"
+            />
+
+            <button
+              type="button"
+              aria-pressed={featuredOnly}
+              onClick={() => setFeaturedOnly((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                featuredOnly
+                  ? "border-[#D4AF37] bg-[#D4AF37]/20 text-[#08414A]"
+                  : "border-[#E8E4DC] bg-[#F7F5EF]/60 text-[#5C5A55] hover:border-[#D4AF37]"
+              }`}
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  featuredOnly ? "text-[#B39252]" : "text-[#B39252]/80"
+                }`}
+                fill={featuredOnly ? "currentColor" : "none"}
+                aria-hidden="true"
+              />
+              <span>{locale === "ar" ? "المميزة" : "Featured"}</span>
+              <span
+                className={`rounded-full px-1.5 text-[10px] ${
+                  featuredOnly
+                    ? "bg-[#08414A] text-[#D4AF37]"
+                    : "bg-white text-[#1F1F1F]"
+                }`}
+              >
+                {featuredCount}
+              </span>
+            </button>
           </div>
 
           {/* Search, Stock Filter, View Mode, Save All, Create */}
@@ -456,6 +529,20 @@ export function AdminInventoryView({
                     <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
                   </button>
                 </th>
+                <th
+                  scope="col"
+                  aria-sort={sortCol === "featured" ? sortDir : undefined}
+                  className="text-start"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("featured")}
+                    className="inline-flex w-full items-center gap-1.5 p-4 text-start hover:text-[#08414A]"
+                  >
+                    <span>{locale === "ar" ? "مميز" : "Featured"}</span>
+                    <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  </button>
+                </th>
                 <th scope="col" className="p-4 text-end">
                   {locale === "ar" ? "إجراءات" : "Actions"}
                 </th>
@@ -465,7 +552,7 @@ export function AdminInventoryView({
             <tbody className="divide-y divide-[#E8E4DC]">
               {visibleProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-10 text-center text-sm text-[#5C5A55]">
+                  <td colSpan={7} className="p-10 text-center text-sm text-[#5C5A55]">
                     {locale === "ar"
                       ? "لا توجد منتجات مطابقة."
                       : "No products match your filters."}
@@ -623,6 +710,63 @@ export function AdminInventoryView({
                         {formatPrice(effectivePriceForValue * stockVal)}
                       </td>
 
+                      <td className="p-4">
+                        {(() => {
+                          const isToggling = Boolean(togglingFeaturedIds[p.id]);
+                          const displayName =
+                            locale === "ar" ? p.name_ar : p.name_en;
+                          return (
+                            <button
+                              type="button"
+                              disabled={isToggling}
+                              aria-pressed={p.isFeatured}
+                              aria-busy={isToggling}
+                              aria-label={
+                                p.isFeatured
+                                  ? locale === "ar"
+                                    ? `إزالة ${displayName} من المنتجات المميزة`
+                                    : `Remove ${displayName} from Featured Products`
+                                  : locale === "ar"
+                                    ? `إضافة ${displayName} إلى المنتجات المميزة`
+                                    : `Mark ${displayName} as Featured Product`
+                              }
+                              onClick={() => handleToggleFeatured(p)}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                                p.isFeatured
+                                  ? "border-[#D4AF37] bg-[#D4AF37]/15 text-[#8A6D35] hover:bg-[#D4AF37]/25"
+                                  : "border-[#E8E4DC] bg-white text-[#5C5A55] hover:border-[#D4AF37] hover:text-[#8A6D35]"
+                              }`}
+                            >
+                              {isToggling ? (
+                                <Loader2
+                                  className="h-3.5 w-3.5 animate-spin text-[#B39252]"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Star
+                                  className={`h-3.5 w-3.5 ${
+                                    p.isFeatured
+                                      ? "text-[#D4AF37]"
+                                      : "text-[#5C5A55]/70"
+                                  }`}
+                                  fill={p.isFeatured ? "currentColor" : "none"}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>
+                                {p.isFeatured
+                                  ? locale === "ar"
+                                    ? "مميز"
+                                    : "Featured"
+                                  : locale === "ar"
+                                    ? "تمييز"
+                                    : "Feature"}
+                              </span>
+                            </button>
+                          );
+                        })()}
+                      </td>
+
                       <td className="p-4 text-end">
                         <div className="inline-flex items-center gap-1.5">
                           {isDirty && (
@@ -687,6 +831,12 @@ export function AdminInventoryView({
             </tbody>
           </table>
         </div>
+      ) : visibleProducts.length === 0 ? (
+        <div className="rounded-xl border border-[#E8E4DC] bg-white p-10 text-center text-sm text-[#5C5A55] shadow-xs">
+          {locale === "ar"
+            ? "لا توجد منتجات مطابقة."
+            : "No products match your filters."}
+        </div>
       ) : (
         /* Modern Visual Grid View */
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -719,6 +869,56 @@ export function AdminInventoryView({
                     >
                       {stockVal} · {health.label}
                     </span>
+                    {(() => {
+                      const isToggling = Boolean(togglingFeaturedIds[p.id]);
+                      const displayName =
+                        locale === "ar" ? p.name_ar : p.name_en;
+                      return (
+                        <button
+                          type="button"
+                          disabled={isToggling}
+                          aria-pressed={p.isFeatured}
+                          aria-busy={isToggling}
+                          aria-label={
+                            p.isFeatured
+                              ? locale === "ar"
+                                ? `إزالة ${displayName} من المنتجات المميزة`
+                                : `Remove ${displayName} from Featured Products`
+                              : locale === "ar"
+                                ? `إضافة ${displayName} إلى المنتجات المميزة`
+                                : `Mark ${displayName} as Featured Product`
+                          }
+                          onClick={() => handleToggleFeatured(p)}
+                          className={`absolute bottom-2.5 inset-e-2.5 inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold shadow-xs backdrop-blur-xs transition-colors disabled:opacity-60 ${
+                            p.isFeatured
+                              ? "border-[#D4AF37] bg-[#08414A]/95 text-[#D4AF37] hover:bg-[#052E35]"
+                              : "border-[#E8E4DC] bg-white/95 text-[#5C5A55] hover:border-[#D4AF37] hover:text-[#8A6D35]"
+                          }`}
+                        >
+                          {isToggling ? (
+                            <Loader2
+                              className="h-3 w-3 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Star
+                              className="h-3 w-3"
+                              fill={p.isFeatured ? "currentColor" : "none"}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            {p.isFeatured
+                              ? locale === "ar"
+                                ? "مميز"
+                                : "Featured"
+                              : locale === "ar"
+                                ? "تمييز"
+                                : "Feature"}
+                          </span>
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   <div className="p-4 space-y-2">

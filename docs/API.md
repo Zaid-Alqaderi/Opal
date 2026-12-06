@@ -28,17 +28,17 @@ Clears `opal_session`. Response: `200` `{ ok: true }`.
 ## Product Catalog Endpoints
 
 ### `GET /api/products`
-Lists products ordered by `featured DESC, id ASC`.
-- **Optional Query Params:** `category` (`watches | perfumes | wallets | gifts | all`), `brand`, `q` (substring match across English/Arabic titles, brand, descriptions).
-- **Response (`200`):** `{ products: Product[] }`
+Lists products ordered by `is_featured DESC, id ASC`.
+- **Optional Query Params:** `category` (`watches | perfumes | wallets | gifts | all`), `brand`, `featured` (`true | false`), `q` (substring match across English/Arabic titles, brand, descriptions).
+- **Response (`200`):** `{ products: Product[] }` (each product includes `isFeatured: boolean`)
 
 ### `POST /api/products` *(Admin only)*
 Creates a product with an auto-generated unique `slug`.
-- **Request JSON:** `{ brand, sku?, name_en, name_ar?, description_en, description_ar?, category, price, stock?, image_url?, gallery_images?, details?, variations?, badge?, featured? }`
+- **Request JSON:** `{ brand, sku?, name_en, name_ar?, description_en, description_ar?, category, price, stock?, image_url?, gallery_images?, details?, variations?, badge?, isFeatured? }`
 - **Responses:** `201` `{ product }`, `400`, `403`.
 
 ### `PATCH /api/products/[id]` *(Admin only)*
-Partially updates a product's fields (`sku`, `brand`, `name_en`, `name_ar`, `description_en`, `description_ar`, `category`, `price`, `stock`, `image_url`, `gallery_images`, `details`, `variations`, `badge`, `featured`).
+Partially updates a product's fields (`sku`, `brand`, `name_en`, `name_ar`, `description_en`, `description_ar`, `category`, `price`, `stock`, `image_url`, `gallery_images`, `details`, `variations`, `badge`, `isFeatured`), including one-click `{ isFeatured: boolean }` toggle payloads.
 - **Responses:** `200` `{ product }`, `400`, `403`, `404`.
 
 ### `DELETE /api/products/[id]` *(Admin only)*
@@ -63,22 +63,28 @@ Verified customer/guest order tracking used by `/orders/track`.
 - **Unauthenticated without `orderNumber`:** Returns `400`.
 
 ### `POST /api/orders`
-Creates an order inside a database transaction, validates stock & product variations (`selectedOptions` + `price_delta`), decrements `products.stock`, and applies loyalty redemptions.
+Creates a Cash on Delivery storefront order inside a database transaction, validates stock & product variations (`selectedOptions` + `price_delta`), decrements `products.stock`, and applies loyalty redemptions.
+- **Note:** Visa card checkout is currently disabled (`400`), and CliQ transfers are handled via WhatsApp concierge verification before manual entry via `POST /api/admin/orders`.
 - **Request JSON:**
   - `items`: `Array<{ productId: number, quantity: number, selectedOptions?: Record<string, string> }>`
   - `customerName`, `customerEmail`, `customerPhone`, `shippingAddress`, `shippingCity`, `shippingCountry`
-  - `locale?`: `"en" | "ar"`
-  - `isGift`: `boolean` (requires recipient fields when `true`)
-  - `paymentMethod`: `"visa" | "cod"` (`400` if `isGift && paymentMethod === "cod"`)
+  - `isGift`: `boolean` (`400` if `isGift && paymentMethod === "cod"`)
+  - `paymentMethod`: `"cod"` (`"visa"` and `"cliq"` rejected on public checkout with `400`)
   - `pointsToRedeem?`: Signed-in users only; multiples of `100`, capped at `50%` of `subtotal` and user balance
 - **Responses:**
-  - `201` (COD): `{ order }` (`payment_provider: "cod"`, `payment_status: "cod_pending"`, `status: "confirmed"`; awards loyalty points and sends confirmation email for registered users).
-  - `201` (Visa): `{ order, paymentUrl, provider }` (`payment_status: "awaiting_payment"`, `status: "pending"`; client redirects to PayTabs Jordan or `/checkout/sandbox`).
-  - `400` (validation/stock/gift lock), `502` (gateway initiation failure; order automatically rolled back via `markOrderFailedOrCancelled`).
+  - `201`: `{ order }` (`payment_provider: "cod"`, `payment_status: "cod_pending"`, `status: "confirmed"`; awards loyalty points and sends confirmation email for registered users).
+  - `400` (validation/stock/gift lock/disabled Visa).
+
+### `POST /api/admin/orders` *(Admin only)*
+Creates a manual order (primarily after verifying a customer's CliQ transfer on WhatsApp, or manual COD) inside a DB transaction.
+- **Request JSON:** `{ customerName, customerEmail, customerPhone, shippingAddress, shippingCity?, shippingCountry?, userId?, items, paymentMethod?: "cliq" | "cod", status?: "confirmed" | "pending", isGift?, recipientName?, recipientPhone?, recipientAddress?, recipientCity?, recipientCountry?, giftMessage?, giftWrap?, cliqReference?, notes?, shippingFee? }`
+- Automatically links existing registered users by `email` when `userId` is omitted, validates stock & `ProductVariations`, decrements stock atomically, inserts an audit `payment_events` row, awards Opal Privé points, and sends confirmation email for registered members.
+- **Responses:** `201` `{ order }`, `400`, `403`.
 
 ### `PATCH /api/orders/[id]` *(Admin only)*
 Updates an order's fulfillment status (`pending | confirmed | shipped | delivered | cancelled`).
 - Reopening an already-`cancelled` order is rejected with `400`.
+- Confirming a `pending` manual `cliq` order (`payment_status = 'awaiting_payment'`) marks `payment_status = 'paid'`, sets `paid_at`, logs a `manual_cliq_confirmed` event, and credits unclaimed earned loyalty points.
 - Transitioning a non-cancelled order to `cancelled` runs in a transaction: sets `payment_status` to `refunded` (if previously `paid`) or `cancelled`/`failed`, restores `products.stock` (unless payment settlement had already restored it), refunds `points_redeemed`, and reverses `points_earned` (if `points_claimed === 1`).
 - Dispatches `sendOrderStatusEmail()` for registered users when status changes.
 - **Responses:** `200` `{ order }`, `400`, `403`, `404`.

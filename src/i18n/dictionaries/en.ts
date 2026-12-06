@@ -47,7 +47,7 @@ export const en = {
     },
     {
       title: "SECURE PAYMENTS",
-      sub: "Visa Card & Cash on Delivery",
+      sub: "CliQ Transfer & Cash on Delivery",
     },
   ],
   categoriesSection: {
@@ -69,8 +69,16 @@ export const en = {
       },
     },
   },
-  featuredSection: {
+  featuredShowcase: {
+    eyebrow: "CURATED BY THE MAISON",
     title: "FEATURED PRODUCTS",
+    subtitle: "SIGNATURE TIMEPIECES, RARE FRAGRANCES & BESPOKE OBJECTS",
+    featuredBadge: "FEATURED",
+    selectOptions: "SELECT OPTIONS",
+    viewCollection: "VIEW FULL COLLECTION",
+  },
+  featuredSection: {
+    title: "THE COLLECTION",
     all: "ALL",
     watches: "WATCHES",
     perfumes: "PERFUMES",
@@ -109,7 +117,7 @@ export const en = {
     eyebrow: "OPAL BESPOKE GIFTING",
     title: "DELIVER LUXURY TO SOMEONE SPECIAL",
     description:
-      "Send any timepiece, fragrance, or leather piece directly to a loved one wrapped in our Opal-teal marble coffret with a handwritten card. Gift orders are settled securely via Visa—Cash on Delivery is automatically locked so your recipient is never asked to pay.",
+      "Send any timepiece, fragrance, or leather piece directly to a loved one wrapped in our Opal-teal marble coffret with a handwritten card. Gift orders are settled via CliQ Transfer—Cash on Delivery is automatically locked so your recipient is never asked to pay.",
     cta: "CURATE A GIFT ORDER",
   },
   brandsSection: {
@@ -192,16 +200,39 @@ export const en = {
     recipientCountry: "Recipient Country",
     giftMessage: "Personal Gift Card Message",
     giftWrap: "Include Opal Signature Marble Gift Box & Ribbon (Complimentary)",
-    paymentTitle: "4. Payment Method (Visa or Cash on Delivery)",
+    paymentTitle: "4. Payment Method (CliQ Transfer or Cash on Delivery)",
     noApplePayNote:
-      "Opal exclusively accepts Visa Card and Cash on Delivery.",
+      "Opal accepts CliQ Transfer (verified via WhatsApp) and Cash on Delivery.",
+    cliqOption: "CliQ Transfer",
+    cliqDesc: "Instant transfer in Jordan • Verified via WhatsApp concierge",
+    cliqStepsTitle: "How to Complete Your CliQ Order",
+    cliqStep1:
+      "Review your order summary card below (items, options, total in JD, and delivery details) and take a screenshot.",
+    cliqStep2:
+      "Send the CliQ transfer for the exact total to the OPAL alias shown below.",
+    cliqStep3:
+      "Tap “Send Order via WhatsApp” below and attach your order screenshot + CliQ transfer confirmation so our team verifies payment and confirms your order.",
+    cliqAliasLabel: "CliQ Alias",
+    cliqAccountLabel: "Account Name",
+    cliqCopyAlias: "Copy Alias",
+    cliqCopied: "Copied",
+    cliqSummaryTitle: "OPAL ORDER SUMMARY",
+    cliqScreenshotHint: "Screenshot-ready summary",
+    cliqNoAutoOrderNote:
+      "No automatic order is placed until our concierge verifies your CliQ transfer on WhatsApp.",
+    cliqPointsNote:
+      "Opal Privé loyalty points are credited automatically once your CliQ transfer is confirmed.",
+    sendViaWhatsapp: "SEND ORDER VIA WHATSAPP",
+    clearBagAfterSend: "I've Sent My Order — Clear Bag",
+    cliqClearedToast:
+      "Thank you! Our concierge will verify your CliQ transfer and confirm your order shortly.",
     visaOption: "Pay with Visa Card",
     visaDesc: "Instant confirmation • 256-bit encrypted validation",
     codOption: "Cash on Delivery",
     codDesc: "Pay cash in person upon courier arrival",
     codLockedTitle: "Cash on Delivery Locked for Gift Orders",
     codLockedReason:
-      "Cash on Delivery is disabled when sending a gift so your recipient is never asked to pay upon delivery. Please pay using Visa.",
+      "Cash on Delivery is disabled when sending a gift so your recipient is never asked to pay upon delivery. Please complete your gift order using CliQ Transfer.",
     cardHolder: "Cardholder Name",
     cardNumber: "Visa Card Number",
     cardExpiry: "Expiry (MM/YY)",
@@ -285,7 +316,8 @@ export const en = {
       gallery: "Product Image Gallery (Left Rail Thumbnails)",
       addGalleryImage: "Upload Gallery Image",
       detailsHeading: "Product Specifications & Details (Selections)",
-      featured: "Featured on Homepage",
+      featured: "Featured Product",
+      featuredHint: "Highlight this piece in the homepage Featured Products showcase",
     },
   },
 } as const;

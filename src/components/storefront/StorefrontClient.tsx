@@ -21,6 +21,7 @@ import { CheckoutModal } from "@/components/checkout/CheckoutModal";
 import { Navbar } from "@/components/layout/Navbar";
 import { useOpal } from "@/context/OpalContext";
 import { BrandLogo } from "@/components/common/BrandLogo";
+import { FeaturedProducts } from "@/components/storefront/FeaturedProducts";
 
 interface StorefrontClientProps {
   initialProducts: Product[];
@@ -219,6 +220,9 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
             })}
           </div>
         </section>
+
+        {/* Featured Products Showcase (directly above Categories) */}
+        <FeaturedProducts products={products} />
 
         {/* Explore by Category */}
         <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
@@ -677,7 +681,11 @@ export function StorefrontClient({ initialProducts }: StorefrontClientProps) {
                 </Link>
               </li>
               <li>
-                <span className="text-[#E8E4DC]/65">Visa & Cash on Delivery</span>
+                <span className="text-[#E8E4DC]/65">
+                  {locale === "ar"
+                    ? "تحويل CliQ والدفع عند الاستلام"
+                    : "CliQ Transfer & Cash on Delivery"}
+                </span>
               </li>
             </ul>
           </div>

@@ -142,7 +142,7 @@ import {
   markOrderPaid,
 } from "@/lib/server/payments/settlement";
 
-describe("payment settlement & rollback", () => {
+describe("payment settlement & rollback (CliQ + legacy gateway compatibility)", () => {
   beforeEach(() => {
     state.orders.clear();
     state.orderItems.length = 0;
@@ -203,7 +203,7 @@ describe("payment settlement & rollback", () => {
     });
   });
 
-  it("marks order paid, awards loyalty points once, and sends confirmation email once", async () => {
+  it("marks legacy Visa order paid, awards loyalty points once, and sends confirmation email once", async () => {
     const first = await markOrderPaid({
       orderNumber: "OPAL-2026-0010",
       provider: "paytabs",
@@ -256,5 +256,25 @@ describe("payment settlement & rollback", () => {
     });
     expect(state.products.get(1)?.stock).toBe(6);
     expect(state.users.get(2)?.loyalty_points).toBe(200);
+  });
+
+  it("supports marking a CliQ order paid with provider='cliq' and awards points once", async () => {
+    const order = state.orders.get(10)!;
+    order.payment_method = "cliq";
+    order.payment_provider = "cliq";
+
+    const settled = await markOrderPaid({
+      orderNumber: "OPAL-2026-0010",
+      provider: "cliq",
+      reference: "CLIQ-REF-2026",
+      eventType: "manual_cliq_confirmed",
+    });
+
+    expect(settled?.payment_method).toBe("cliq");
+    expect(settled?.payment_provider).toBe("cliq");
+    expect(settled?.payment_status).toBe("paid");
+    expect(settled?.status).toBe("confirmed");
+    expect(state.users.get(2)?.loyalty_points).toBe(295);
+    expect(sendOrderConfirmationEmailMock).toHaveBeenCalledTimes(1);
   });
 });

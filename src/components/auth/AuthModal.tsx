@@ -234,9 +234,11 @@ export function AuthModal() {
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center justify-between text-[#5C5A55]">
                         <span>
-                          {order.payment_method === "visa"
-                            ? `Visa •••• ${order.card_last4 || "4242"}`
-                            : t.checkout.codOption}
+                          {order.payment_method === "cliq"
+                            ? t.checkout.cliqOption
+                            : order.payment_method === "visa"
+                              ? `Visa •••• ${order.card_last4 || "4242"}`
+                              : t.checkout.codOption}
                         </span>
                         <span className="font-semibold text-[#1F1F1F]">
                           {formatPrice(order.total)} (+{order.points_earned}{" "}

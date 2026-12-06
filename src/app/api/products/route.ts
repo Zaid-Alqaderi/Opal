@@ -7,6 +7,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const category = searchParams.get("category");
   const brand = searchParams.get("brand");
+  const featuredParam = searchParams.get("featured");
   const q = searchParams.get("q")?.trim().toLowerCase();
 
   const db = await getDb();
@@ -21,6 +22,13 @@ export async function GET(req: NextRequest) {
     params.push(brand);
     conditions.push(`UPPER(brand) = UPPER($${params.length})`);
   }
+  if (featuredParam === "true" || featuredParam === "1") {
+    params.push(true);
+    conditions.push(`is_featured = $${params.length}`);
+  } else if (featuredParam === "false" || featuredParam === "0") {
+    params.push(false);
+    conditions.push(`is_featured = $${params.length}`);
+  }
   if (q) {
     params.push(`%${q}%`);
     const pIdx = `$${params.length}`;
@@ -31,7 +39,7 @@ export async function GET(req: NextRequest) {
 
   const whereClause =
     conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const sql = `SELECT * FROM products ${whereClause} ORDER BY featured DESC, id ASC`;
+  const sql = `SELECT * FROM products ${whereClause} ORDER BY is_featured DESC, id ASC`;
   const rows = await db.query(sql, params);
   return NextResponse.json({ products: hydrateProducts(rows) });
 }
@@ -56,7 +64,15 @@ export async function POST(req: NextRequest) {
     const image_url =
       String(body.image_url ?? "").trim() || "/images/watch-datejust.jpg";
     const badge = body.badge ? String(body.badge).trim() : null;
-    const featured = body.featured === false || body.featured === 0 ? 0 : 1;
+    const rawFeatured =
+      body.isFeatured !== undefined
+        ? body.isFeatured
+        : body.is_featured !== undefined
+          ? body.is_featured
+          : body.featured;
+    const isFeatured =
+      rawFeatured === true || rawFeatured === 1 || rawFeatured === "true";
+    const featured = isFeatured ? 1 : 0;
 
     const galleryInput = Array.isArray(body.gallery_images)
       ? body.gallery_images.filter(
@@ -110,8 +126,8 @@ export async function POST(req: NextRequest) {
     const res = await db.execute(
       `INSERT INTO products (
         slug, sku, brand, name_en, name_ar, description_en, description_ar,
-        category, price, stock, image_url, gallery_images, details_json, variations_json, badge, featured
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+        category, price, stock, image_url, gallery_images, details_json, variations_json, badge, featured, is_featured
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
       [
         slug,
         sku,
@@ -129,6 +145,7 @@ export async function POST(req: NextRequest) {
         variations_json,
         badge,
         featured,
+        isFeatured,
       ]
     );
 

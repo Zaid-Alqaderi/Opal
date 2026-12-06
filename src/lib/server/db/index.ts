@@ -14,8 +14,10 @@ async function initializeDb(): Promise<DbExecutor> {
 
   if (databaseUrl) {
     const { pool, executor } = createPostgresExecutor(databaseUrl);
-    await initPostgresSchema(pool);
-    await seedData(executor, hashPassword);
+    const { addedIsFeaturedColumn } = await initPostgresSchema(pool);
+    await seedData(executor, hashPassword, {
+      seedDefaultFeatured: addedIsFeaturedColumn,
+    });
     return executor;
   }
 
@@ -34,8 +36,10 @@ async function initializeDb(): Promise<DbExecutor> {
     );
   }
 
-  const { executor } = createSqliteExecutor();
-  await seedData(executor, hashPassword);
+  const { executor, addedIsFeaturedColumn } = createSqliteExecutor();
+  await seedData(executor, hashPassword, {
+    seedDefaultFeatured: addedIsFeaturedColumn,
+  });
   return executor;
 }
 

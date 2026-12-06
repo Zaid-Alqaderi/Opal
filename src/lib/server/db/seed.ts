@@ -16,7 +16,7 @@ interface SeedProductInput {
   gallery_images: string[];
   details: ProductDetails;
   badge: string | null;
-  featured: number;
+  is_featured: boolean;
 }
 
 const SEED_PRODUCTS: SeedProductInput[] = [
@@ -51,7 +51,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       strapType: "Jubilee Bracelet",
     },
     badge: "BESTSELLER",
-    featured: 1,
+    is_featured: true,
   },
   {
     slug: "tom-ford-oud-wood",
@@ -84,7 +84,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       baseNotes: ["Tonka Bean", "Warm Amber"],
     },
     badge: "NEW",
-    featured: 1,
+    is_featured: true,
   },
   {
     slug: "montblanc-meisterstuck-wallet",
@@ -114,7 +114,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       capacity: "6 Card Slots",
     },
     badge: null,
-    featured: 1,
+    is_featured: true,
   },
   {
     slug: "omega-seamaster-diver-300m",
@@ -147,7 +147,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       strapType: "Steel Bracelet",
     },
     badge: "LIMITED",
-    featured: 1,
+    is_featured: false,
   },
   {
     slug: "amouage-interlude-man",
@@ -180,7 +180,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       baseNotes: ["Smoked Agarwood", "Sandalwood"],
     },
     badge: "BESTSELLER",
-    featured: 1,
+    is_featured: false,
   },
   {
     slug: "opal-atelier-amber-extrait",
@@ -213,7 +213,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       baseNotes: ["Aged Taif Amber", "White Musk"],
     },
     badge: "NEW",
-    featured: 1,
+    is_featured: false,
   },
   {
     slug: "opal-teal-calfskin-cardholder",
@@ -243,7 +243,7 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       capacity: "Slim Cardholder",
     },
     badge: "NEW",
-    featured: 1,
+    is_featured: false,
   },
   {
     slug: "opal-signature-gift-coffret",
@@ -273,13 +273,22 @@ const SEED_PRODUCTS: SeedProductInput[] = [
       giftRibbon: "Included (Complimentary)",
     },
     badge: "GIFT READY",
-    featured: 1,
+    is_featured: true,
   },
 ];
 
+export const FLAGSHIP_FEATURED_SLUGS = SEED_PRODUCTS.filter(
+  (p) => p.is_featured
+).map((p) => p.slug);
+
+export interface SeedOptions {
+  seedDefaultFeatured?: boolean;
+}
+
 export async function seedData(
   db: DbExecutor,
-  hashPassword: (password: string) => string
+  hashPassword: (password: string) => string,
+  options: SeedOptions = {}
 ) {
   const userCountRow = await db.queryOne<{ c: number | string }>(
     "SELECT COUNT(*) as c FROM users"
@@ -321,8 +330,8 @@ export async function seedData(
       await db.execute(
         `INSERT INTO products (
           slug, sku, brand, name_en, name_ar, description_en, description_ar,
-          category, price, stock, image_url, gallery_images, details_json, variations_json, badge, featured
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+          category, price, stock, image_url, gallery_images, details_json, variations_json, badge, featured, is_featured
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
         [
           p.slug,
           p.sku,
@@ -339,7 +348,8 @@ export async function seedData(
           JSON.stringify(p.details),
           "[]",
           p.badge,
-          p.featured,
+          p.is_featured ? 1 : 0,
+          p.is_featured,
         ]
       );
     }
@@ -360,6 +370,15 @@ export async function seedData(
           p.slug,
         ]
       );
+
+      if (options.seedDefaultFeatured && p.is_featured) {
+        await db.execute(
+          `UPDATE products
+           SET is_featured = $1, featured = $2
+           WHERE slug = $3`,
+          [true, 1, p.slug]
+        );
+      }
     }
   }
 }

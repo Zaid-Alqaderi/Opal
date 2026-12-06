@@ -132,10 +132,58 @@ export async function PATCH(
         }
       }
     } else {
-      await tx.execute("UPDATE orders SET status = $1 WHERE id = $2", [
-        status,
-        orderId,
-      ]);
+      const confirmingPendingCliq =
+        existing.payment_method === "cliq" &&
+        existing.payment_status === "awaiting_payment" &&
+        (status === "confirmed" || status === "shipped" || status === "delivered");
+
+      if (confirmingPendingCliq) {
+        await tx.execute(
+          `UPDATE orders
+           SET status = $1, payment_status = 'paid', paid_at = COALESCE(paid_at, CURRENT_TIMESTAMP)
+           WHERE id = $2`,
+          [status, orderId]
+        );
+
+        await tx.execute(
+          `INSERT INTO payment_events (order_id, provider, event_type, reference, status, payload_json)
+           VALUES ($1, 'cliq', 'manual_cliq_confirmed', $2, 'paid', $3)`,
+          [
+            orderId,
+            existing.payment_reference || existing.order_number,
+            JSON.stringify({ confirmedByAdminId: user.id, status }),
+          ]
+        );
+
+        if (
+          existing.user_id &&
+          existing.points_earned > 0 &&
+          existing.points_claimed === 0
+        ) {
+          await tx.execute(
+            "UPDATE users SET loyalty_points = loyalty_points + $1 WHERE id = $2",
+            [existing.points_earned, existing.user_id]
+          );
+          await tx.execute(
+            "UPDATE orders SET points_claimed = 1 WHERE id = $1",
+            [orderId]
+          );
+          await tx.execute(
+            "INSERT INTO loyalty_transactions (user_id, order_id, points_delta, reason) VALUES ($1, $2, $3, $4)",
+            [
+              existing.user_id,
+              orderId,
+              existing.points_earned,
+              `Earned from order ${existing.order_number}`,
+            ]
+          );
+        }
+      } else {
+        await tx.execute("UPDATE orders SET status = $1 WHERE id = $2", [
+          status,
+          orderId,
+        ]);
+      }
     }
   });
 

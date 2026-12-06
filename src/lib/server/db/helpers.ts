@@ -40,6 +40,16 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
+export function parseDbBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    return normalized === "1" || normalized === "true" || normalized === "t";
+  }
+  return false;
+}
+
 export function hydrateProduct(row: Record<string, unknown>): Product {
   const imageUrl = String(row.image_url ?? "/images/watch-datejust.jpg");
   const parsedGallery = safeJsonParse<string[]>(row.gallery_images, []);
@@ -54,6 +64,7 @@ export function hydrateProduct(row: Record<string, unknown>): Product {
     row.variations_json,
     []
   );
+  const isFeatured = parseDbBoolean(row.is_featured);
 
   return {
     id: Number(row.id),
@@ -72,7 +83,8 @@ export function hydrateProduct(row: Record<string, unknown>): Product {
     details,
     variations,
     badge: (row.badge ? String(row.badge) : null) as Product["badge"],
-    featured: Number(row.featured ?? 1),
+    isFeatured,
+    featured: isFeatured ? 1 : 0,
     created_at: String(row.created_at ?? ""),
   };
 }

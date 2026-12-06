@@ -12,7 +12,7 @@ import {
   verifySandboxToken,
 } from "@/lib/server/payments/sandbox";
 
-describe("payment signature verification", () => {
+describe("legacy gateway signature verification (retained for future Visa re-enablement)", () => {
   it("verifies PayTabs webhook HMAC-SHA256 signatures timing-safely", () => {
     const rawBody = JSON.stringify({ cart_id: "OPAL-2026-0001", respStatus: "A" });
     const serverKey = "test-server-key-secret";
@@ -80,16 +80,34 @@ describe("password hashing & database row hydration", () => {
       ]),
       badge: "Signature",
       featured: 1,
+      is_featured: 1,
       created_at: "2026-01-01",
     });
 
     expect(product.price).toBe(4500);
+    expect(product.isFeatured).toBe(true);
     expect(product.gallery_images).toEqual([
       "/images/watch-main.jpg",
       "/images/watch-side.jpg",
     ]);
     expect(product.details).toEqual({ caseSize: "41mm", movement: "Automatic" });
     expect(product.variations).toHaveLength(1);
+
+    const pgFalseProduct = hydrateProduct({
+      id: 8,
+      slug: "standard-piece",
+      brand: "OPAL",
+      name_en: "Standard",
+      name_ar: "قياسي",
+      description_en: "Desc",
+      description_ar: "وصف",
+      category: "wallets",
+      price: 120,
+      stock: 3,
+      image_url: "/images/wallet-leather.jpg",
+      is_featured: false,
+    });
+    expect(pgFalseProduct.isFeatured).toBe(false);
   });
 
   it("hydrates order items including selected_options", () => {

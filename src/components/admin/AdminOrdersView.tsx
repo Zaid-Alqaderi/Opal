@@ -6,20 +6,25 @@ import {
   CreditCard,
   Eye,
   Gift,
+  Landmark,
   MapPin,
   Package,
+  Plus,
   Search,
   Truck,
   UserCheck,
   X,
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils/format";
-import type { Locale, Order, OrderStatus } from "@/types";
+import type { Locale, Order, OrderStatus, Product } from "@/types";
+import { ManualOrderModal } from "./ManualOrderModal";
 
 interface AdminOrdersViewProps {
   orders: Order[];
+  products: Product[];
   locale: Locale;
   onOrderStatus: (orderId: number, status: OrderStatus) => void;
+  onOrderCreated: (order: Order) => Promise<void> | void;
 }
 
 type OrderSortCol = "id" | "customer" | "total" | "status";
@@ -34,19 +39,22 @@ const STATUS_BADGE: Record<OrderStatus, string> = {
 
 export function AdminOrdersView({
   orders,
+  products,
   locale,
   onOrderStatus,
+  onOrderCreated,
 }: AdminOrdersViewProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
   const [typeFilter, setTypeFilter] = useState<
-    "all" | "gift" | "visa" | "cod" | "guest"
+    "all" | "cliq" | "cod" | "visa" | "gift" | "guest"
   >("all");
   const [sortCol, setSortCol] = useState<OrderSortCol>("id");
   const [sortDir, setSortDir] = useState<"ascending" | "descending">(
     "descending"
   );
   const [inspectedOrder, setInspectedOrder] = useState<Order | null>(null);
+  const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -62,9 +70,10 @@ export function AdminOrdersView({
     const q = search.trim().toLowerCase();
     const list = orders.filter((o) => {
       if (statusFilter !== "all" && o.status !== statusFilter) return false;
-      if (typeFilter === "gift" && o.is_gift !== 1) return false;
-      if (typeFilter === "visa" && o.payment_method !== "visa") return false;
+      if (typeFilter === "cliq" && o.payment_method !== "cliq") return false;
       if (typeFilter === "cod" && o.payment_method !== "cod") return false;
+      if (typeFilter === "visa" && o.payment_method !== "visa") return false;
+      if (typeFilter === "gift" && o.is_gift !== 1) return false;
       if (typeFilter === "guest" && o.is_guest !== 1) return false;
       if (q) {
         const hit =
@@ -185,23 +194,47 @@ export function AdminOrdersView({
               value={typeFilter}
               onChange={(e) =>
                 setTypeFilter(
-                  e.target.value as "all" | "gift" | "visa" | "cod" | "guest"
+                  e.target.value as
+                    | "all"
+                    | "cliq"
+                    | "cod"
+                    | "visa"
+                    | "gift"
+                    | "guest"
                 )
               }
               className="rounded-lg border border-[#E8E4DC] bg-white px-3 py-2 text-xs font-medium text-[#1F1F1F]"
             >
               <option value="all">
-                {locale === "ar" ? "جميع الأنواع" : "All Channels"}
+                {locale === "ar" ? "جميع القنوات" : "All Channels"}
+              </option>
+              <option value="cliq">
+                {locale === "ar" ? "تحويل CliQ" : "CliQ Transfer"}
+              </option>
+              <option value="cod">
+                {locale === "ar" ? "الدفع عند الاستلام (COD)" : "Cash on Delivery"}
+              </option>
+              <option value="visa">
+                {locale === "ar" ? "بطاقة فيزا (سابق)" : "Visa Card (Legacy)"}
               </option>
               <option value="gift">
                 {locale === "ar" ? "طلبات الهدايا فقط" : "Gift Orders Only"}
               </option>
-              <option value="visa">Visa Card</option>
-              <option value="cod">Cash on Delivery</option>
               <option value="guest">
                 {locale === "ar" ? "الزوار فقط" : "Guest Checkout"}
               </option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setManualOrderOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#B39252] px-4 py-2 text-xs font-semibold tracking-[0.12em] text-[#F7F5EF] uppercase hover:bg-[#9F7E40] transition-colors shadow-xs"
+            >
+              <Plus className="h-4 w-4" />
+              <span>
+                {locale === "ar" ? "إنشاء طلب يدوي" : "Create Manual Order"}
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -360,16 +393,23 @@ export function AdminOrdersView({
                     <td className="p-4">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1 rounded-md border border-[#E8E4DC] bg-[#F7F5EF] px-2 py-0.5 font-medium text-[#1F1F1F]">
-                          {order.payment_method === "visa" ? (
+                          {order.payment_method === "cliq" ? (
+                            <>
+                              <Landmark className="h-3 w-3 text-[#0E5B63]" />
+                              {locale === "ar" ? "تحويل CliQ" : "CliQ"}
+                            </>
+                          ) : order.payment_method === "visa" ? (
                             <>
                               <CreditCard className="h-3 w-3 text-[#08414A]" />
-                              {order.payment_provider?.toUpperCase() || "VISA"}
+                              {locale === "ar"
+                                ? "فيزا (سابق)"
+                                : `${order.payment_provider?.toUpperCase() || "VISA"}`}
                               {order.card_last4 ? ` ••${order.card_last4}` : ""}
                             </>
                           ) : (
                             <>
                               <Truck className="h-3 w-3 text-[#B39252]" />
-                              COD
+                              {locale === "ar" ? "عند الاستلام" : "COD"}
                             </>
                           )}
                         </span>
@@ -379,21 +419,37 @@ export function AdminOrdersView({
                               ? "bg-emerald-50 text-emerald-800"
                               : order.payment_status === "awaiting_payment"
                                 ? "bg-amber-50 text-amber-800"
-                                : order.payment_status === "failed" ||
-                                    order.payment_status === "cancelled"
-                                  ? "bg-red-50 text-[#B42318]"
-                                  : "bg-[#F4F1EA] text-[#5C5A55]"
+                                : order.payment_status === "refunded"
+                                  ? "bg-slate-100 text-slate-700"
+                                  : order.payment_status === "failed" ||
+                                      order.payment_status === "cancelled"
+                                    ? "bg-red-50 text-[#B42318]"
+                                    : "bg-[#F4F1EA] text-[#5C5A55]"
                           }`}
                         >
                           {order.payment_status === "paid"
-                            ? "Paid"
+                            ? locale === "ar"
+                              ? "مدفوع"
+                              : "Paid"
                             : order.payment_status === "awaiting_payment"
-                              ? "Awaiting Payment"
-                              : order.payment_status === "failed"
-                                ? "Failed"
-                                : order.payment_status === "cancelled"
-                                  ? "Cancelled"
-                                  : "COD Pending"}
+                              ? locale === "ar"
+                                ? "بانتظار الدفع"
+                                : "Awaiting Payment"
+                              : order.payment_status === "refunded"
+                                ? locale === "ar"
+                                  ? "مسترد"
+                                  : "Refunded"
+                                : order.payment_status === "failed"
+                                  ? locale === "ar"
+                                    ? "فشل"
+                                    : "Failed"
+                                  : order.payment_status === "cancelled"
+                                    ? locale === "ar"
+                                      ? "ملغي"
+                                      : "Cancelled"
+                                    : locale === "ar"
+                                      ? "دفع عند الاستلام"
+                                      : "COD Pending"}
                         </span>
                         {order.is_gift === 1 && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-[#08414A] px-2 py-0.5 text-[10px] font-semibold text-[#D4AF37]">
@@ -537,11 +593,13 @@ export function AdminOrdersView({
                   </p>
                 </div>
 
-                {activeOrder.is_gift === 1 ? (
+                {activeOrder.is_gift === 1 && (
                   <div className="rounded-lg border border-[#0E5B63]/30 bg-[#0E5B63]/5 p-4 space-y-1.5">
                     <p className="font-semibold uppercase tracking-wider text-[#08414A] flex items-center gap-1.5">
                       <Gift className="h-3.5 w-3.5 text-[#B39252]" />
-                      Gift Recipient (COD Locked)
+                      {locale === "ar"
+                        ? "بيانات مستلم الهدية (COD مقفل)"
+                        : "Gift Recipient (COD Locked)"}
                     </p>
                     <p className="font-semibold text-[#1F1F1F]">
                       {activeOrder.recipient_name}
@@ -557,30 +615,46 @@ export function AdminOrdersView({
                       </p>
                     )}
                   </div>
-                ) : (
-                  <div className="rounded-lg border border-[#E8E4DC] bg-white p-4 space-y-1.5">
-                    <p className="font-semibold uppercase tracking-wider text-[#08414A] flex items-center gap-1.5">
-                      <CreditCard className="h-3.5 w-3.5 text-[#B39252]" />
-                      Payment & Loyalty
-                    </p>
-                    <p className="text-[#1F1F1F] font-medium">
-                      {activeOrder.payment_method === "visa"
-                        ? `${activeOrder.payment_provider?.toUpperCase() || "VISA"}${activeOrder.card_last4 ? ` •••• ${activeOrder.card_last4}` : ""} (${activeOrder.payment_status})`
-                        : `Cash on Delivery (${activeOrder.payment_status})`}
-                    </p>
-                    {activeOrder.payment_reference && (
-                      <p className="text-[#5C5A55]">
-                        Gateway Ref: {activeOrder.payment_reference}
-                      </p>
-                    )}
-                    <p className="text-[#5C5A55]">
-                      Points Earned: +{activeOrder.points_earned} pts
-                    </p>
-                    <p className="text-[#5C5A55]">
-                      Points Redeemed: {activeOrder.points_redeemed} pts
-                    </p>
-                  </div>
                 )}
+
+                <div
+                  className={`rounded-lg border border-[#E8E4DC] bg-white p-4 space-y-1.5 ${
+                    activeOrder.is_gift === 1 ? "sm:col-span-2" : ""
+                  }`}
+                >
+                  <p className="font-semibold uppercase tracking-wider text-[#08414A] flex items-center gap-1.5">
+                    {activeOrder.payment_method === "cliq" ? (
+                      <Landmark className="h-3.5 w-3.5 text-[#0E5B63]" />
+                    ) : (
+                      <CreditCard className="h-3.5 w-3.5 text-[#B39252]" />
+                    )}
+                    {locale === "ar" ? "الدفع والولاء" : "Payment & Loyalty"}
+                  </p>
+                  <p className="text-[#1F1F1F] font-medium">
+                    {activeOrder.payment_method === "cliq"
+                      ? `${locale === "ar" ? "تحويل CliQ" : "CliQ Transfer"} (${activeOrder.payment_status})`
+                      : activeOrder.payment_method === "visa"
+                        ? `${activeOrder.payment_provider?.toUpperCase() || "VISA"}${activeOrder.card_last4 ? ` •••• ${activeOrder.card_last4}` : ""} (${activeOrder.payment_status})`
+                        : `${locale === "ar" ? "الدفع عند الاستلام" : "Cash on Delivery"} (${activeOrder.payment_status})`}
+                  </p>
+                  {activeOrder.payment_reference && (
+                    <p className="text-[#5C5A55]">
+                      {activeOrder.payment_method === "cliq"
+                        ? locale === "ar"
+                          ? `مرجع CliQ: ${activeOrder.payment_reference}`
+                          : `CliQ Ref: ${activeOrder.payment_reference}`
+                        : `Gateway Ref: ${activeOrder.payment_reference}`}
+                    </p>
+                  )}
+                  <p className="text-[#5C5A55]">
+                    {locale === "ar" ? "النقاط المكتسبة" : "Points Earned"}: +
+                    {activeOrder.points_earned} pts
+                  </p>
+                  <p className="text-[#5C5A55]">
+                    {locale === "ar" ? "النقاط المستبدلة" : "Points Redeemed"}:{" "}
+                    {activeOrder.points_redeemed} pts
+                  </p>
+                </div>
               </div>
 
               {/* Line Items */}
@@ -637,6 +711,12 @@ export function AdminOrdersView({
                       <span>-{formatPrice(activeOrder.discount_amount)}</span>
                     </div>
                   )}
+                  {activeOrder.shipping_fee > 0 && (
+                    <div className="flex justify-between text-[#5C5A55]">
+                      <span>{locale === "ar" ? "رسوم التوصيل" : "Shipping Fee"}</span>
+                      <span>{formatPrice(activeOrder.shipping_fee)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-bold text-sm text-[#08414A] pt-1 border-t border-[#E8E4DC]">
                     <span>Total</span>
                     <span>{formatPrice(activeOrder.total)}</span>
@@ -647,6 +727,14 @@ export function AdminOrdersView({
           </>
         )}
       </dialog>
+
+      <ManualOrderModal
+        open={manualOrderOpen}
+        onClose={() => setManualOrderOpen(false)}
+        products={products}
+        locale={locale}
+        onCreated={onOrderCreated}
+      />
     </div>
   );
 }

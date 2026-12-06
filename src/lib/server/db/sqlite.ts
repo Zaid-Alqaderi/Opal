@@ -14,13 +14,29 @@ function bindPositionalParams(
   const converted = sql.replace(/\$(\d+)/g, (_match, idxStr) => {
     const idx = Number(idxStr) - 1;
     const val = params[idx];
-    args.push((val === undefined ? null : val) as SQLInputValue);
+    if (val === undefined || val === null) {
+      args.push(null);
+    } else if (typeof val === "boolean") {
+      args.push(val ? 1 : 0);
+    } else {
+      args.push(val as SQLInputValue);
+    }
     return "?";
   });
   return { sql: converted, args };
 }
 
-export function initSqliteSchema(db: DatabaseSync) {
+export function initSqliteSchema(db: DatabaseSync): {
+  addedIsFeaturedColumn: boolean;
+} {
+  const hadProductsTable = Boolean(
+    db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'products'"
+      )
+      .get()
+  );
+
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -53,6 +69,7 @@ export function initSqliteSchema(db: DatabaseSync) {
       variations_json TEXT NOT NULL DEFAULT '[]',
       badge TEXT,
       featured INTEGER NOT NULL DEFAULT 1,
+      is_featured INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -75,7 +92,7 @@ export function initSqliteSchema(db: DatabaseSync) {
       recipient_country TEXT,
       gift_message TEXT,
       gift_wrap INTEGER NOT NULL DEFAULT 0,
-      payment_method TEXT NOT NULL CHECK (payment_method IN ('visa', 'cod')),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('cliq', 'visa', 'cod')),
       payment_provider TEXT NOT NULL DEFAULT 'cod',
       payment_status TEXT NOT NULL DEFAULT 'cod_pending' CHECK (payment_status IN ('awaiting_payment', 'paid', 'failed', 'cancelled', 'cod_pending', 'refunded')),
       payment_reference TEXT,
@@ -145,6 +162,11 @@ export function initSqliteSchema(db: DatabaseSync) {
     db.exec("ALTER TABLE products ADD COLUMN details_json TEXT NOT NULL DEFAULT '{}'");
   if (!colNames.has("variations_json"))
     db.exec("ALTER TABLE products ADD COLUMN variations_json TEXT NOT NULL DEFAULT '[]'");
+  let addedIsFeaturedColumn = false;
+  if (!colNames.has("is_featured")) {
+    db.exec("ALTER TABLE products ADD COLUMN is_featured INTEGER NOT NULL DEFAULT 0");
+    addedIsFeaturedColumn = hadProductsTable;
+  }
 
   const orderCols = db.prepare("PRAGMA table_info(orders)").all() as {
     name: string;
@@ -172,15 +194,85 @@ export function initSqliteSchema(db: DatabaseSync) {
       "ALTER TABLE order_items ADD COLUMN selected_options_json TEXT NOT NULL DEFAULT '{}'"
     );
   }
+
+  // Idempotent migration: rebuild SQLite orders table if legacy CHECK constraint blocks 'cliq'
+  const ordersTableMeta = db
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'"
+    )
+    .get() as { sql?: string } | undefined;
+
+  if (ordersTableMeta?.sql && !ordersTableMeta.sql.includes("'cliq'")) {
+    const existingCols = (
+      db.prepare("PRAGMA table_info(orders)").all() as { name: string }[]
+    ).map((c) => c.name);
+    const colList = existingCols.join(", ");
+
+    db.exec("PRAGMA foreign_keys = OFF;");
+    db.exec("BEGIN;");
+    try {
+      db.exec(`
+        CREATE TABLE orders_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_number TEXT NOT NULL UNIQUE,
+          user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          is_guest INTEGER NOT NULL DEFAULT 1,
+          customer_name TEXT NOT NULL,
+          customer_email TEXT NOT NULL,
+          customer_phone TEXT NOT NULL,
+          shipping_address TEXT NOT NULL,
+          shipping_city TEXT NOT NULL,
+          shipping_country TEXT NOT NULL,
+          is_gift INTEGER NOT NULL DEFAULT 0,
+          recipient_name TEXT,
+          recipient_phone TEXT,
+          recipient_address TEXT,
+          recipient_city TEXT,
+          recipient_country TEXT,
+          gift_message TEXT,
+          gift_wrap INTEGER NOT NULL DEFAULT 0,
+          payment_method TEXT NOT NULL CHECK (payment_method IN ('cliq', 'visa', 'cod')),
+          payment_provider TEXT NOT NULL DEFAULT 'cod',
+          payment_status TEXT NOT NULL DEFAULT 'cod_pending' CHECK (payment_status IN ('awaiting_payment', 'paid', 'failed', 'cancelled', 'cod_pending', 'refunded')),
+          payment_reference TEXT,
+          paid_at TEXT,
+          card_last4 TEXT,
+          subtotal REAL NOT NULL,
+          discount_amount REAL NOT NULL DEFAULT 0,
+          shipping_fee REAL NOT NULL DEFAULT 0,
+          total REAL NOT NULL,
+          points_redeemed INTEGER NOT NULL DEFAULT 0,
+          points_earned INTEGER NOT NULL DEFAULT 0,
+          points_claimed INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO orders_migrated (${colList}) SELECT ${colList} FROM orders;
+        DROP TABLE orders;
+        ALTER TABLE orders_migrated RENAME TO orders;
+      `);
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON;");
+    }
+  }
+
+  return { addedIsFeaturedColumn };
 }
 
-export function createSqliteExecutor(): {
+export function createSqliteExecutor(dbPath = DB_PATH): {
   sqlite: DatabaseSync;
   executor: DbExecutor;
+  addedIsFeaturedColumn: boolean;
 } {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const sqlite = new DatabaseSync(DB_PATH);
-  initSqliteSchema(sqlite);
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const sqlite = new DatabaseSync(dbPath);
+  const { addedIsFeaturedColumn } = initSqliteSchema(sqlite);
 
   const makeExecutor = (inTx: boolean): DbExecutor => ({
     driver: "sqlite",
@@ -220,5 +312,5 @@ export function createSqliteExecutor(): {
     },
   });
 
-  return { sqlite, executor: makeExecutor(false) };
+  return { sqlite, executor: makeExecutor(false), addedIsFeaturedColumn };
 }

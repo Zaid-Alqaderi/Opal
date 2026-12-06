@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
+  Star,
   Trash2,
   Upload,
   X,
@@ -63,7 +64,7 @@ const EMPTY_FORM = {
   image_url: "/images/watch-datejust.jpg",
   gallery_images: ["/images/watch-datejust.jpg"] as string[],
   details: {} as ProductDetails,
-  featured: true,
+  isFeatured: false,
 };
 
 export function AdminClient({
@@ -179,7 +180,7 @@ export function AdminClient({
       image_url: p.image_url,
       gallery_images: gallery,
       details: p.details || {},
-      featured: p.featured === 1,
+      isFeatured: Boolean(p.isFeatured),
     });
     setGalleryUrlInput("");
     setFormError(null);
@@ -247,7 +248,7 @@ export function AdminClient({
         new Set([form.image_url, ...form.gallery_images].filter(Boolean))
       ),
       details: form.details,
-      featured: form.featured,
+      isFeatured: form.isFeatured,
     };
 
     try {
@@ -285,7 +286,7 @@ export function AdminClient({
 
   const handleQuickPatch = async (
     product: Product,
-    patch: Partial<{ price: number; stock: number }>
+    patch: Partial<{ price: number; stock: number; isFeatured: boolean }>
   ): Promise<boolean> => {
     const res = await fetch(`/api/products/${product.id}`, {
       method: "PATCH",
@@ -297,7 +298,19 @@ export function AdminClient({
       setProducts((prev) =>
         prev.map((p) => (p.id === product.id ? data.product : p))
       );
-      showToast(locale === "ar" ? "تم الحفظ" : "Saved");
+      if (patch.isFeatured !== undefined && Object.keys(patch).length === 1) {
+        showToast(
+          patch.isFeatured
+            ? locale === "ar"
+              ? "تمت إضافته إلى المنتجات المميزة"
+              : "Added to Featured Products"
+            : locale === "ar"
+              ? "تمت إزالته من المنتجات المميزة"
+              : "Removed from Featured Products"
+        );
+      } else {
+        showToast(locale === "ar" ? "تم الحفظ" : "Saved");
+      }
       return true;
     }
     return false;
@@ -620,8 +633,17 @@ export function AdminClient({
         {activeTab === "orders" && (
           <AdminOrdersView
             orders={orders}
+            products={products}
             locale={locale}
             onOrderStatus={handleOrderStatus}
+            onOrderCreated={async (created) => {
+              await loadAdminData();
+              showToast(
+                locale === "ar"
+                  ? `تم إنشاء الطلب اليدوي ${created.order_number}`
+                  : `Manual order ${created.order_number} created`
+              );
+            }}
           />
         )}
       </main>
@@ -781,15 +803,46 @@ export function AdminClient({
               />
             </div>
 
-            <div className="flex items-end pb-2">
-              <label className="flex items-center gap-2 font-semibold uppercase">
+            <div className="sm:col-span-2 pt-1">
+              <label
+                htmlFor="p-featured"
+                className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-4 py-3 transition-colors ${
+                  form.isFeatured
+                    ? "border-[#D4AF37] bg-[#D4AF37]/10"
+                    : "border-[#E8E4DC] bg-white hover:border-[#D4AF37]/60"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                      form.isFeatured
+                        ? "border-[#D4AF37] bg-[#08414A] text-[#D4AF37]"
+                        : "border-[#E8E4DC] bg-[#F7F5EF] text-[#5C5A55]"
+                    }`}
+                  >
+                    <Star
+                      className="h-4 w-4"
+                      fill={form.isFeatured ? "currentColor" : "none"}
+                    />
+                  </span>
+                  <div>
+                    <span className="block font-semibold uppercase tracking-wider text-[#1F1F1F]">
+                      {t.admin.fields.featured}
+                    </span>
+                    <span className="block text-[11px] font-normal text-[#5C5A55]">
+                      {t.admin.fields.featuredHint}
+                    </span>
+                  </div>
+                </div>
                 <input
+                  id="p-featured"
                   type="checkbox"
-                  checked={form.featured}
-                  onChange={(e) => setForm({ ...form, featured: e.target.checked })}
+                  checked={form.isFeatured}
+                  onChange={(e) =>
+                    setForm({ ...form, isFeatured: e.target.checked })
+                  }
                   className="h-4 w-4 accent-[#08414A]"
                 />
-                {t.admin.fields.featured}
               </label>
             </div>
           </div>

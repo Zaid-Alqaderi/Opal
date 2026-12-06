@@ -22,7 +22,10 @@ Copy `.env.example` to `.env.local` (for local development) or configure these v
 | `R2_SECRET_ACCESS_KEY` | **Yes** *(if using R2)* | R2 API token secret | S3-compatible secret key |
 | `R2_BUCKET_NAME` | **Yes** *(if using R2)* | `opal-media` | Target Cloudflare R2 bucket |
 | `R2_PUBLIC_URL` | **Yes** *(if using R2)* | `https://pub-xxxx.r2.dev` or custom CDN domain | Public HTTPS prefix returned by `/api/admin/upload` |
-| `PAYMENT_PROVIDER` | Recommended | `paytabs` (prod) / `sandbox` (dev) | Selects PayTabs Jordan (`paytabs`) or Sandbox (`sandbox`) |
+| `NEXT_PUBLIC_WHATSAPP_NUMBER` | **Yes** | `9627XXXXXXXX` | Store concierge WhatsApp number (international digits without `+`) used by CliQ checkout |
+| `NEXT_PUBLIC_CLIQ_ALIAS` | **Yes** | `OPAL` | CliQ transfer alias displayed with one-click copy in checkout |
+| `NEXT_PUBLIC_CLIQ_ACCOUNT_NAME` | **Yes** | `OPAL Luxury Atelier` | CliQ beneficiary account name displayed in checkout |
+| `PAYMENT_PROVIDER` | Optional *(legacy Visa)* | `sandbox` | Legacy card gateway selector (`paytabs` / `sandbox`); currently disabled on storefront |
 | `PAYTABS_BASE_URL` | No | `https://secure-jordan.paytabs.com` | PayTabs Jordan API base URL |
 | `PAYTABS_PROFILE_ID` | **Yes** *(if using PayTabs)* | Merchant Profile ID | PayTabs Jordan profile identifier |
 | `PAYTABS_SERVER_KEY` | **Yes** *(if using PayTabs)* | Merchant Server Key | Authorizes `/payment/request` & `/payment/query` and verifies IPN HMAC signatures |

@@ -46,6 +46,7 @@ erDiagram
         TEXT variations_json
         TEXT badge
         INTEGER featured
+        BOOLEAN is_featured
         TIMESTAMPTZ created_at
     }
 
@@ -161,7 +162,8 @@ erDiagram
 | `details_json` | `TEXT` | `NOT NULL DEFAULT '{}'` | JSON `ProductDetails` object |
 | `variations_json` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON `ProductVariationGroup[]` array |
 | `badge` | `TEXT` | Nullable | `BESTSELLER`, `NEW`, `LIMITED`, `GIFT READY`, or `null` |
-| `featured` | `INTEGER` | `NOT NULL DEFAULT 1` | `1` or `0` |
+| `featured` | `INTEGER` | `NOT NULL DEFAULT 1` | Legacy integer flag kept synced with `is_featured` |
+| `is_featured` | `BOOLEAN` / `INTEGER` | `NOT NULL DEFAULT FALSE` / `0` | Admin-managed Featured Products flag (`isFeatured: boolean`) |
 | `created_at` | `TIMESTAMPTZ` / `TEXT` | `NOT NULL DEFAULT CURRENT_TIMESTAMP` | |
 
 ### 3. `orders`
@@ -178,8 +180,8 @@ erDiagram
 | `recipient_name`, `recipient_phone`, `recipient_address`, `recipient_city`, `recipient_country` | `TEXT` | Nullable | Required when `is_gift = 1` |
 | `gift_message` | `TEXT` | Nullable | Optional personal card note |
 | `gift_wrap` | `INTEGER` | `NOT NULL DEFAULT 0` | `1` for complimentary marble box & ribbon |
-| `payment_method` | `TEXT` | `NOT NULL CHECK (payment_method IN ('visa', 'cod'))` | `cod` rejected when `is_gift = 1` |
-| `payment_provider` | `TEXT` | `NOT NULL DEFAULT 'cod'` | `'paytabs'`, `'sandbox'`, or `'cod'` |
+| `payment_method` | `TEXT` | `NOT NULL CHECK (payment_method IN ('cliq', 'visa', 'cod'))` | `'cliq'` (manual admin), `'cod'`, or legacy `'visa'` (`cod` rejected when `is_gift = 1`) |
+| `payment_provider` | `TEXT` | `NOT NULL DEFAULT 'cod'` | `'cliq'`, `'cod'`, or legacy `'paytabs'` / `'sandbox'` |
 | `payment_status` | `TEXT` | `NOT NULL DEFAULT 'cod_pending' CHECK (payment_status IN ('awaiting_payment', 'paid', 'failed', 'cancelled', 'cod_pending', 'refunded'))` | Tracks settlement lifecycle |
 | `payment_reference` | `TEXT` | Nullable | PayTabs `tran_ref` or Sandbox `SBX-...` |
 | `paid_at` | `TIMESTAMPTZ` / `TEXT` | Nullable | Populated when `payment_status` becomes `'paid'` |
@@ -243,15 +245,15 @@ Audit trail of every gateway initiation, IPN callback, return redirect verificat
 
 ## Seeded Catalog ([src/lib/server/db/seed.ts](../src/lib/server/db/seed.ts))
 
-When `products` is empty, 8 curated items are inserted:
+When `products` is empty, 8 curated items are inserted (4 flagship items marked `is_featured = TRUE / 1`):
 
-| Brand | English Name | Category | Price (JD) | Initial Stock | Badge |
-| --- | --- | --- | --- | --- | --- |
-| `ROLEX` | Datejust 41 | `watches` | `8,850.000 JD` | `4` | `BESTSELLER` |
-| `TOM FORD` | Oud Wood | `perfumes` | `225.000 JD` | `18` | `NEW` |
-| `MONTBLANC` | Meisterstück Wallet | `wallets` | `340.000 JD` | `12` | `null` |
-| `OMEGA` | Seamaster Diver 300M | `watches` | `3,975.000 JD` | `6` | `LIMITED` |
-| `AMOUAGE` | Interlude Man | `perfumes` | `260.000 JD` | `15` | `BESTSELLER` |
-| `OPAL` | Opal Amber Extrait | `perfumes` | `205.000 JD` | `22` | `NEW` |
-| `OPAL` | Emerald Calfskin Cardholder | `wallets` | `175.000 JD` | `14` | `NEW` |
-| `OPAL` | Signature Marble Gift Coffret | `gifts` | `360.000 JD` | `9` | `GIFT READY` |
+| Brand | English Name | Category | Price (JD) | Initial Stock | Badge | Featured |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ROLEX` | Datejust 41 | `watches` | `8,850.000 JD` | `4` | `BESTSELLER` | `Yes` |
+| `TOM FORD` | Oud Wood | `perfumes` | `225.000 JD` | `18` | `NEW` | `Yes` |
+| `MONTBLANC` | Meisterstück Wallet | `wallets` | `340.000 JD` | `12` | `null` | `Yes` |
+| `OMEGA` | Seamaster Diver 300M | `watches` | `3,975.000 JD` | `6` | `LIMITED` | `No` |
+| `AMOUAGE` | Interlude Man | `perfumes` | `260.000 JD` | `15` | `BESTSELLER` | `No` |
+| `OPAL` | Opal Amber Extrait | `perfumes` | `205.000 JD` | `22` | `NEW` | `No` |
+| `OPAL` | Emerald Calfskin Cardholder | `wallets` | `175.000 JD` | `14` | `NEW` | `No` |
+| `OPAL` | Signature Marble Gift Coffret | `gifts` | `360.000 JD` | `9` | `GIFT READY` | `Yes` |

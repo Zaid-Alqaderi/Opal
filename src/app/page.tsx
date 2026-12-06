@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const db = await getDb();
   const rows = await db.query(
-    "SELECT * FROM products ORDER BY featured DESC, id ASC"
+    "SELECT * FROM products ORDER BY is_featured DESC, id ASC"
   );
   const products = toPlain<Product[]>(hydrateProducts(rows));
 

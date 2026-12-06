@@ -3,10 +3,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Award,
+  Check,
   CheckCircle2,
-  CreditCard,
+  Copy,
   Gift,
+  Landmark,
   Lock,
+  MessageCircle,
   Sparkles,
   Truck,
   UserCheck,
@@ -17,8 +20,14 @@ import {
   POINTS_PER_JD,
   POINTS_REDEMPTION_UNIT,
 } from "@/constants/loyalty";
+import {
+  buildWhatsAppOrderUrl,
+  CLIQ_ACCOUNT_NAME,
+  CLIQ_ALIAS,
+  formatSelectedOptionsSummary,
+} from "@/constants/payments";
 import { formatPrice } from "@/lib/utils/format";
-import type { Order, PaymentMethod, Product } from "@/types";
+import type { Order, Product } from "@/types";
 import { BrandLogo } from "@/components/common/BrandLogo";
 import { useOpal } from "@/context/OpalContext";
 
@@ -62,11 +71,12 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
   const [giftMessage, setGiftMessage] = useState("");
   const [giftWrap, setGiftWrap] = useState(true);
 
-  // Payment strictly Visa (Hosted Gateway) or COD (COD locked when isGift === true; NO Apple Pay)
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("visa");
-  const [gatewayProvider, setGatewayProvider] = useState<"paytabs" | "sandbox">("sandbox");
+  // Payment strictly CliQ Transfer (via WhatsApp) or COD (COD locked when isGift === true)
+  const [paymentMethod, setPaymentMethod] = useState<"cliq" | "cod">("cliq");
+  const [copiedAlias, setCopiedAlias] = useState(false);
+  const [whatsappOpened, setWhatsappOpened] = useState(false);
 
-  // Loyalty redemption
+  // Loyalty redemption (COD instant checkout only)
   const [redeemEnabled, setRedeemEnabled] = useState(false);
   const [pointsToRedeem, setPointsToRedeem] = useState(0);
 
@@ -83,30 +93,24 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
     if (!dlg) return;
     if (checkoutOpen && !dlg.open) {
       setError(null);
+      setCopiedAlias(false);
+      setWhatsappOpened(false);
       setIsGift(giftIntent);
-      if (giftIntent) setPaymentMethod("visa");
+      if (giftIntent) setPaymentMethod("cliq");
       if (user) {
         setCustomerName((prev) => prev || user.name);
         setCustomerEmail((prev) => prev || user.email);
       }
-      fetch("/api/payments/config", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((cfg) => {
-          if (cfg?.provider === "paytabs" || cfg?.provider === "sandbox") {
-            setGatewayProvider(cfg.provider);
-          }
-        })
-        .catch(() => {});
       dlg.showModal();
     } else if (!checkoutOpen && dlg.open) {
       dlg.close();
     }
   }, [checkoutOpen, giftIntent, user]);
 
-  // Enforce COD lock in UI whenever Gift Mode is turned on
+  // Enforce COD lock in UI whenever Gift Mode is turned on -> auto-switch to CliQ
   useEffect(() => {
     if (isGift && paymentMethod === "cod") {
-      setPaymentMethod("visa");
+      setPaymentMethod("cliq");
     }
   }, [isGift, paymentMethod]);
 
@@ -166,8 +170,10 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
     }
   }, [redeemEnabled, user, maxRedeemable]);
 
-  const discountAmount =
-    (pointsToRedeem / POINTS_REDEMPTION_UNIT) * JD_PER_REDEMPTION_UNIT;
+  const isCliqMode = isGift || paymentMethod === "cliq";
+  const discountAmount = isCliqMode
+    ? 0
+    : (pointsToRedeem / POINTS_REDEMPTION_UNIT) * JD_PER_REDEMPTION_UNIT;
   const finalTotal = Math.max(0, subtotal - discountAmount);
   const estimatedPointsEarned = Math.floor(finalTotal * POINTS_PER_JD);
 
@@ -176,12 +182,71 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
     setConfirmedOrder(null);
     setClaimedMsg(null);
     setClaimPassword("");
+    setWhatsappOpened(false);
     setGiftIntent(false);
+  };
+
+  const handleCopyCliqAlias = async () => {
+    try {
+      await navigator.clipboard.writeText(CLIQ_ALIAS);
+    } catch {
+      // Fallback copy for restricted clipboard contexts
+      const input = document.createElement("input");
+      input.value = CLIQ_ALIAS;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      document.body.removeChild(input);
+    }
+    setCopiedAlias(true);
+    showToast(
+      locale === "ar"
+        ? `تم نسخ الاسم المستعار: ${CLIQ_ALIAS}`
+        : `Copied CliQ alias: ${CLIQ_ALIAS}`
+    );
+    window.setTimeout(() => setCopiedAlias(false), 2200);
+  };
+
+  const handleClearBagAfterWhatsApp = () => {
+    clearCart();
+    setGiftIntent(false);
+    setWhatsappOpened(false);
+    setCheckoutOpen(false);
+    showToast(t.checkout.cliqClearedToast);
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (cartDetailed.length === 0) return;
+
+    // Manual CliQ-via-WhatsApp flow: never creates an unpaid DB order or deducts stock
+    if (isCliqMode) {
+      const whatsappUrl = buildWhatsAppOrderUrl({
+        locale,
+        items: cartDetailed,
+        total: finalTotal,
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim(),
+        customerPhone: customerPhone.trim(),
+        shippingAddress: shippingAddress.trim(),
+        shippingCity: shippingCity.trim(),
+        shippingCountry: shippingCountry.trim(),
+        isGift,
+        recipientName: recipientName.trim(),
+        recipientPhone: recipientPhone.trim(),
+        recipientAddress: recipientAddress.trim(),
+        recipientCity: recipientCity.trim(),
+        recipientCountry: recipientCountry.trim(),
+        giftMessage: giftMessage.trim(),
+        giftWrap,
+      });
+      setWhatsappOpened(true);
+      window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -196,15 +261,8 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
           shippingAddress,
           shippingCity,
           shippingCountry,
-          isGift,
-          recipientName,
-          recipientPhone,
-          recipientAddress,
-          recipientCity,
-          recipientCountry,
-          giftMessage,
-          giftWrap,
-          paymentMethod: isGift ? "visa" : paymentMethod,
+          isGift: false,
+          paymentMethod: "cod",
           locale,
           pointsToRedeem: user && redeemEnabled ? pointsToRedeem : 0,
         }),
@@ -219,14 +277,6 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
       clearCart();
       setGiftIntent(false);
       onOrderSuccess();
-
-      // Online Visa payment redirects to hosted gateway (PayTabs Jordan or Sandbox)
-      if (data.paymentUrl) {
-        setCheckoutOpen(false);
-        window.location.assign(data.paymentUrl);
-        return;
-      }
-
       setConfirmedOrder(data.order);
       await refreshSession();
     } catch {
@@ -308,9 +358,11 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
                 {t.checkout.successTitle}
               </h2>
               <p className="text-sm text-[#5C5A55]">
-                {confirmedOrder.payment_method === "visa"
-                  ? `Visa •••• ${confirmedOrder.card_last4} — ${formatPrice(confirmedOrder.total)}`
-                  : `${t.checkout.codOption} — ${formatPrice(confirmedOrder.total)}`}
+                {confirmedOrder.payment_method === "cliq"
+                  ? `${t.checkout.cliqOption} — ${formatPrice(confirmedOrder.total)}`
+                  : confirmedOrder.payment_method === "visa"
+                    ? `Visa •••• ${confirmedOrder.card_last4} — ${formatPrice(confirmedOrder.total)}`
+                    : `${t.checkout.codOption} — ${formatPrice(confirmedOrder.total)}`}
               </p>
               {confirmedOrder.is_gift === 1 && (
                 <div className="mx-auto max-w-md rounded-sm bg-[#0E5B63]/8 px-4 py-3 text-xs text-[#08414A]">
@@ -410,7 +462,7 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
                     </span>
                   </div>
 
-                  {maxRedeemable >= POINTS_REDEMPTION_UNIT && (
+                  {!isCliqMode && maxRedeemable >= POINTS_REDEMPTION_UNIT && (
                     <div className="rounded-sm border border-[#D4AF37]/40 bg-[#F7F5EF] p-3 space-y-2">
                       <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
                         <span className="flex items-center gap-2 font-semibold text-[#1F1F1F]">
@@ -448,7 +500,9 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
 
                   <p className="flex items-center gap-1.5 text-xs text-[#0E5B63] font-medium">
                     <Sparkles className="h-3.5 w-3.5 text-[#B39252]" />
-                    {t.checkout.willEarn.replace("{pts}", String(estimatedPointsEarned))}
+                    {isCliqMode
+                      ? t.checkout.cliqPointsNote
+                      : t.checkout.willEarn.replace("{pts}", String(estimatedPointsEarned))}
                   </p>
                 </div>
               ) : (
@@ -688,7 +742,7 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
               )}
             </fieldset>
 
-            {/* 4. Payment Method (Strictly Visa OR Cash on Delivery — NO Apple Pay) */}
+            {/* 4. Payment Method (CliQ Transfer via WhatsApp OR Cash on Delivery) */}
             <fieldset className="rounded-sm border border-[#E8E4DC] bg-white p-4 space-y-4">
               <legend className="px-2 text-xs font-semibold tracking-[0.16em] text-[#08414A] uppercase">
                 {t.checkout.paymentTitle}
@@ -696,10 +750,10 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
               <p className="text-[11px] text-[#5C5A55]">{t.checkout.noApplePayNote}</p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {/* Visa Option */}
+                {/* CliQ Transfer Option (Allowed for regular & gift orders) */}
                 <label
                   className={`flex cursor-pointer items-start gap-3 rounded-sm border p-3.5 transition-colors ${
-                    paymentMethod === "visa"
+                    isCliqMode
                       ? "border-[#08414A] bg-[#08414A]/5"
                       : "border-[#E8E4DC] hover:border-[#D4AF37]"
                   }`}
@@ -707,20 +761,20 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
                   <input
                     type="radio"
                     name="paymentMethod"
-                    value="visa"
-                    checked={paymentMethod === "visa"}
-                    onChange={() => setPaymentMethod("visa")}
+                    value="cliq"
+                    checked={isCliqMode}
+                    onChange={() => setPaymentMethod("cliq")}
                     className="mt-1 accent-[#08414A]"
                   />
                   <div className="text-xs">
                     <div className="flex items-center gap-2 font-semibold text-[#1F1F1F]">
-                      <CreditCard className="h-4 w-4 text-[#0E5B63]" />
-                      <span>{t.checkout.visaOption}</span>
-                      <span className="rounded bg-[#1A1F71] px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white">
-                        VISA
+                      <Landmark className="h-4 w-4 text-[#0E5B63]" />
+                      <span>{t.checkout.cliqOption}</span>
+                      <span className="rounded bg-[#08414A] px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#D4AF37]">
+                        CliQ
                       </span>
                     </div>
-                    <p className="mt-1 text-[#5C5A55]">{t.checkout.visaDesc}</p>
+                    <p className="mt-1 text-[#5C5A55]">{t.checkout.cliqDesc}</p>
                   </div>
                 </label>
 
@@ -772,52 +826,231 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
                 </div>
               )}
 
-              {/* Hosted Payment Gateway Info (PCI-safe redirect to PayTabs / Sandbox) */}
-              {(paymentMethod === "visa" || isGift) && (
-                <div className="rounded-sm border border-[#D4AF37]/40 bg-[#F7F5EF] p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 font-semibold uppercase tracking-wider text-[#08414A]">
-                      <Lock className="h-3.5 w-3.5 text-[#B39252]" />
-                      <span>
-                        {gatewayProvider === "paytabs"
-                          ? "PayTabs Jordan • Hosted Visa Checkout"
-                          : "Hosted Visa Checkout • Sandbox Mode"}
-                      </span>
-                    </span>
-                    <span className="rounded bg-[#1A1F71] px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
-                      VISA
-                    </span>
+              {/* CliQ Transfer Instructions & Screenshot-Friendly Summary Card */}
+              {isCliqMode && (
+                <div className="space-y-4">
+                  {/* Step-by-Step Instructions + One-Click Copy Alias */}
+                  <div className="rounded-sm border border-[#D4AF37]/45 bg-[#F7F5EF] p-4 space-y-3 text-xs">
+                    <p className="font-semibold uppercase tracking-wider text-[#08414A]">
+                      {t.checkout.cliqStepsTitle}
+                    </p>
+                    <ol className="space-y-2 text-[#46443F] leading-relaxed">
+                      <li className="flex items-start gap-2.5">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#08414A] text-[10px] font-bold text-[#D4AF37]">
+                          1
+                        </span>
+                        <span>{t.checkout.cliqStep1}</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#08414A] text-[10px] font-bold text-[#D4AF37]">
+                          2
+                        </span>
+                        <span>{t.checkout.cliqStep2}</span>
+                      </li>
+                      <li className="flex items-start gap-2.5">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#08414A] text-[10px] font-bold text-[#D4AF37]">
+                          3
+                        </span>
+                        <span>{t.checkout.cliqStep3}</span>
+                      </li>
+                    </ol>
+
+                    {/* CliQ Destination Box */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <div className="flex items-center justify-between gap-2 rounded-sm border border-[#D4AF37]/50 bg-white px-3 py-2.5">
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C5A55]">
+                            {t.checkout.cliqAliasLabel}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className="block font-mono text-sm font-bold text-[#08414A] truncate"
+                          >
+                            {CLIQ_ALIAS}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCopyCliqAlias}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-[#08414A]/30 bg-[#F7F5EF] px-2.5 py-1.5 text-[11px] font-semibold text-[#08414A] hover:bg-[#08414A] hover:text-[#F7F5EF] transition-colors"
+                        >
+                          {copiedAlias ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-[#0E5B63]" />
+                              <span>{t.checkout.cliqCopied}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>{t.checkout.cliqCopyAlias}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="rounded-sm border border-[#E8E4DC] bg-white px-3 py-2.5">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#5C5A55]">
+                          {t.checkout.cliqAccountLabel}
+                        </span>
+                        <span className="block text-sm font-semibold text-[#1F1F1F] truncate">
+                          {CLIQ_ACCOUNT_NAME}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <p className="text-[#5C5A55] leading-relaxed">
-                    {locale === "ar"
-                      ? `سيتم تحويلك إلى صفحة الدفع المشفّرة لإتمام سداد ${formatPrice(finalTotal)} بالدينار الأردني بأمان تام دون تخزين بيانات البطاقة على الموقع.`
-                      : `You will be redirected to our encrypted hosted payment page to complete your ${formatPrice(finalTotal)} payment in JOD securely. Card details are never stored on Opal servers.`}
-                  </p>
+
+                  {/* Compact Screenshot-Friendly Order Summary Card */}
+                  <div
+                    aria-label={t.checkout.cliqSummaryTitle}
+                    className="overflow-hidden rounded-sm border-2 border-[#08414A]/35 bg-white shadow-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2 bg-[#08414A] px-4 py-2.5 text-[#F7F5EF]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-serif-luxury text-xs font-semibold tracking-[0.18em] text-[#D4AF37] uppercase">
+                          {t.checkout.cliqSummaryTitle}
+                        </span>
+                      </div>
+                      <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-medium text-[#E8E4DC]">
+                        {t.checkout.cliqScreenshotHint}
+                      </span>
+                    </div>
+
+                    <div className="p-4 space-y-3 text-xs">
+                      {/* Cart Items */}
+                      <ul className="divide-y divide-[#E8E4DC]">
+                        {cartDetailed.map((item, idx) => {
+                          const itemName =
+                            locale === "ar"
+                              ? item.product.name_ar
+                              : item.product.name_en;
+                          const optsText = formatSelectedOptionsSummary(
+                            item.product,
+                            item.selectedOptions,
+                            locale
+                          );
+                          return (
+                            <li
+                              key={`${item.productId}-${idx}`}
+                              className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-[#1F1F1F]">
+                                  <span className="text-[#9C7B3E] uppercase text-[10px] tracking-wider me-1.5">
+                                    {item.product.brand}
+                                  </span>
+                                  {itemName}{" "}
+                                  <span className="text-[#5C5A55] font-normal">
+                                    × {item.quantity}
+                                  </span>
+                                </p>
+                                {optsText && (
+                                  <p className="text-[11px] text-[#0E5B63]">
+                                    {optsText}
+                                  </p>
+                                )}
+                              </div>
+                              <span className="shrink-0 font-semibold text-[#1F1F1F] tabular-nums">
+                                {formatPrice(item.unitPrice * item.quantity)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      {/* Buyer & Delivery Snapshot */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-[#E8E4DC] pt-3 text-[11px]">
+                        <div className="space-y-0.5">
+                          <p className="font-semibold uppercase tracking-wider text-[#08414A]">
+                            {locale === "ar" ? "المشتري والتوصيل" : "Customer & Delivery"}
+                          </p>
+                          <p className="text-[#1F1F1F] font-medium">
+                            {customerName.trim() || "—"}
+                          </p>
+                          <p className="text-[#5C5A55]">
+                            {customerPhone.trim() || "—"}
+                            {customerEmail.trim() ? ` · ${customerEmail.trim()}` : ""}
+                          </p>
+                          <p className="text-[#5C5A55]">
+                            {[shippingAddress, shippingCity, shippingCountry]
+                              .map((s) => s.trim())
+                              .filter(Boolean)
+                              .join(", ") || "—"}
+                          </p>
+                        </div>
+
+                        {isGift ? (
+                          <div className="space-y-0.5 rounded-sm bg-[#0E5B63]/6 p-2">
+                            <p className="font-semibold uppercase tracking-wider text-[#08414A] flex items-center gap-1">
+                              <Gift className="h-3 w-3 text-[#B39252]" />
+                              {locale === "ar" ? "بيانات الهدية" : "Gift Delivery"}
+                            </p>
+                            <p className="text-[#1F1F1F] font-medium">
+                              {recipientName.trim() || "—"}{" "}
+                              {recipientPhone.trim() ? `(${recipientPhone.trim()})` : ""}
+                            </p>
+                            <p className="text-[#5C5A55]">
+                              {[recipientAddress, recipientCity, recipientCountry]
+                                .map((s) => s.trim())
+                                .filter(Boolean)
+                                .join(", ") || "—"}
+                            </p>
+                            {giftMessage.trim() && (
+                              <p className="italic text-[#08414A] line-clamp-2">
+                                &ldquo;{giftMessage.trim()}&rdquo;
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5 sm:text-end">
+                            <p className="font-semibold uppercase tracking-wider text-[#08414A]">
+                              {t.checkout.cliqOption}
+                            </p>
+                            <p className="text-[#1F1F1F] font-mono font-bold">
+                              {CLIQ_ALIAS}
+                            </p>
+                            <p className="text-[#5C5A55]">{CLIQ_ACCOUNT_NAME}</p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Total Strip */}
+                      <div className="flex items-center justify-between border-t border-[#D4AF37]/40 pt-2.5">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-[#5C5A55]">
+                          {t.cart.total} ({t.cart.shipping}: {t.cart.complimentary})
+                        </span>
+                        <span className="text-base font-bold text-[#08414A] tabular-nums">
+                          {formatPrice(finalTotal)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
             </fieldset>
 
             {/* Summary & Submit */}
-            <div className="rounded-sm border border-[#D4AF37]/40 bg-white p-4 space-y-2 text-sm">
-              <div className="flex justify-between text-[#5C5A55]">
-                <span>{t.cart.subtotal}</span>
-                <span>{formatPrice(subtotal)}</span>
-              </div>
-              {discountAmount > 0 && (
-                <div className="flex justify-between text-[#0E5B63] font-medium">
-                  <span>{t.cart.discount}</span>
-                  <span>-{formatPrice(discountAmount)}</span>
+            {!isCliqMode && (
+              <div className="rounded-sm border border-[#D4AF37]/40 bg-white p-4 space-y-2 text-sm">
+                <div className="flex justify-between text-[#5C5A55]">
+                  <span>{t.cart.subtotal}</span>
+                  <span>{formatPrice(subtotal)}</span>
                 </div>
-              )}
-              <div className="flex justify-between text-[#5C5A55]">
-                <span>{t.cart.shipping}</span>
-                <span className="text-[#0E5B63]">{t.cart.complimentary}</span>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-[#0E5B63] font-medium">
+                    <span>{t.cart.discount}</span>
+                    <span>-{formatPrice(discountAmount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-[#5C5A55]">
+                  <span>{t.cart.shipping}</span>
+                  <span className="text-[#0E5B63]">{t.cart.complimentary}</span>
+                </div>
+                <div className="flex justify-between border-t border-[#E8E4DC] pt-2 text-base font-bold text-[#1F1F1F]">
+                  <span>{t.cart.total}</span>
+                  <span>{formatPrice(finalTotal)}</span>
+                </div>
               </div>
-              <div className="flex justify-between border-t border-[#E8E4DC] pt-2 text-base font-bold text-[#1F1F1F]">
-                <span>{t.cart.total}</span>
-                <span>{formatPrice(finalTotal)}</span>
-              </div>
-            </div>
+            )}
 
             {error && (
               <p role="alert" className="rounded-sm bg-[#FEF3F2] px-4 py-2.5 text-xs text-[#B42318]">
@@ -825,17 +1058,46 @@ export function CheckoutModal({ products, onOrderSuccess }: CheckoutModalProps) 
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting || cartDetailed.length === 0}
-              className="w-full bg-[#B39252] py-4 text-xs font-semibold tracking-[0.2em] text-[#F7F5EF] uppercase hover:bg-[#9F7E40] disabled:opacity-60 transition-colors"
-            >
-              {submitting
-                ? t.checkout.processing
-                : paymentMethod === "visa" || isGift
-                  ? t.checkout.placeOrderVisa.replace("{amount}", formatPrice(finalTotal))
+            {isCliqMode ? (
+              <div className="space-y-2.5">
+                <button
+                  type="submit"
+                  disabled={cartDetailed.length === 0}
+                  className="w-full inline-flex items-center justify-center gap-2.5 bg-[#08414A] py-4 px-5 text-xs font-semibold tracking-[0.18em] text-[#F7F5EF] uppercase hover:bg-[#0E5B63] disabled:opacity-60 transition-colors shadow-md"
+                >
+                  <MessageCircle className="h-4 w-4 text-[#D4AF37]" />
+                  <span>
+                    {t.checkout.sendViaWhatsapp} • {formatPrice(finalTotal)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleClearBagAfterWhatsApp}
+                  className={`w-full border py-3 px-4 text-xs font-semibold tracking-[0.14em] uppercase transition-colors ${
+                    whatsappOpened
+                      ? "border-[#B39252] bg-[#B39252] text-[#F7F5EF] hover:bg-[#9F7E40]"
+                      : "border-[#08414A]/35 bg-white text-[#08414A] hover:border-[#08414A] hover:bg-[#F7F5EF]"
+                  }`}
+                >
+                  {t.checkout.clearBagAfterSend}
+                </button>
+
+                <p className="text-center text-[11px] text-[#5C5A55]">
+                  {t.checkout.cliqNoAutoOrderNote}
+                </p>
+              </div>
+            ) : (
+              <button
+                type="submit"
+                disabled={submitting || cartDetailed.length === 0}
+                className="w-full bg-[#B39252] py-4 text-xs font-semibold tracking-[0.2em] text-[#F7F5EF] uppercase hover:bg-[#9F7E40] disabled:opacity-60 transition-colors"
+              >
+                {submitting
+                  ? t.checkout.processing
                   : t.checkout.placeOrderCod.replace("{amount}", formatPrice(finalTotal))}
-            </button>
+              </button>
+            )}
           </form>
         )}
       </div>

@@ -85,6 +85,13 @@ export async function sendOrderConfirmationEmail(order: Order) {
     })
     .join("");
 
+  const paymentLabel =
+    order.payment_method === "cliq"
+      ? "CliQ Transfer"
+      : order.payment_method === "visa"
+        ? "Visa Paid"
+        : "Cash on Delivery";
+
   const subject = `OPAL Order Confirmed: ${order.order_number}`;
   const text = `Thank you ${order.customer_name}. Order ${order.order_number} (${formatPrice(order.total)}) is confirmed.`;
   const html = `
@@ -96,7 +103,7 @@ export async function sendOrderConfirmationEmail(order: Order) {
         </div>
         <div style="padding:28px;">
           <p>Dear ${safeName},</p>
-          <p>Your OPAL order has been confirmed (${order.payment_method === "visa" ? "Visa Paid" : "Cash on Delivery"}).</p>
+          <p>Your OPAL order has been confirmed (${paymentLabel}).</p>
           <ul>${itemsHtml}</ul>
           <p><strong>Total:</strong> ${formatPrice(order.total)}</p>
           ${order.points_earned > 0 ? `<p style="color:#0E5B63;">Loyalty Points Earned: +${order.points_earned} pts</p>` : ""}

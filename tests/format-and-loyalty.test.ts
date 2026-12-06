@@ -5,8 +5,33 @@ import {
   POINTS_REDEMPTION_UNIT,
   WELCOME_BONUS_POINTS,
 } from "@/constants/loyalty";
+import { dict } from "@/i18n";
 import { computeTier } from "@/lib/server/db/helpers";
 import { formatPrice, translateTier } from "@/lib/utils/format";
+
+function collectLeafPaths(obj: unknown, prefix = ""): string[] {
+  if (Array.isArray(obj)) {
+    return obj.flatMap((item, idx) =>
+      collectLeafPaths(item, `${prefix}[${idx}]`)
+    );
+  }
+  if (obj !== null && typeof obj === "object") {
+    return Object.entries(obj).flatMap(([k, v]) =>
+      collectLeafPaths(v, prefix ? `${prefix}.${k}` : k)
+    );
+  }
+  return [prefix];
+}
+
+function getValueByPath(obj: unknown, path: string): unknown {
+  const tokens = path.replace(/\[(\d+)\]/g, ".$1").split(".");
+  let current: unknown = obj;
+  for (const token of tokens) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[token];
+  }
+  return current;
+}
 
 describe("formatPrice & Jordanian Dinar formatting", () => {
   it("formats prices with 3 decimal places and JD suffix", () => {
@@ -40,5 +65,23 @@ describe("loyalty constants and tier thresholds", () => {
     expect(computeTier(1000)).toBe("Emerald");
     expect(computeTier(4999)).toBe("Emerald");
     expect(computeTier(5000)).toBe("Opal Royal");
+  });
+});
+
+describe("i18n EN / AR dictionary parity", () => {
+  it("contains identical non-empty keys across en and ar dictionaries", () => {
+    const enPaths = collectLeafPaths(dict.en).sort();
+    const arPaths = collectLeafPaths(dict.ar).sort();
+
+    expect(arPaths).toEqual(enPaths);
+
+    for (const keyPath of enPaths) {
+      const enVal = getValueByPath(dict.en, keyPath);
+      const arVal = getValueByPath(dict.ar, keyPath);
+      expect(typeof enVal).toBe("string");
+      expect(typeof arVal).toBe("string");
+      expect(String(enVal).trim().length).toBeGreaterThan(0);
+      expect(String(arVal).trim().length).toBeGreaterThan(0);
+    }
   });
 });
